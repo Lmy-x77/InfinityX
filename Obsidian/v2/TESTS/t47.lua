@@ -174,7 +174,7 @@ local Library = {
     Corners = {},
 
     ToggleKeybind = Enum.KeyCode.RightControl,
-    TweenInfo = TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+    TweenInfo = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
     NotifyTweenInfo = TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 
     Toggled = false,
@@ -3732,8 +3732,12 @@ do
 
                 Button.Tween = TweenService:Create(Button.Base, Library.TweenInfo, {
                     TextTransparency = 0,
+                    BackgroundColor3 = Library:GetBetterColor(Library.Scheme.MainColor, 6),
                 })
                 Button.Tween:Play()
+                TweenService:Create(Button.Stroke, Library.TweenInfo, {
+                    Color = Library.Scheme.AccentColor,
+                }):Play()
             end)
             Button.Base.MouseLeave:Connect(function()
                 if Button.Disabled then
@@ -3742,8 +3746,29 @@ do
 
                 Button.Tween = TweenService:Create(Button.Base, Library.TweenInfo, {
                     TextTransparency = 0.4,
+                    BackgroundColor3 = Library.Scheme.MainColor,
                 })
                 Button.Tween:Play()
+                TweenService:Create(Button.Stroke, Library.TweenInfo, {
+                    Color = Library.Scheme.OutlineColor,
+                }):Play()
+            end)
+
+            Button.Base.MouseButton1Down:Connect(function()
+                if Button.Disabled then
+                    return
+                end
+                TweenService:Create(Button.Base, TweenInfo.new(0.08), {
+                    BackgroundColor3 = Library:GetBetterColor(Library.Scheme.MainColor, -8),
+                }):Play()
+            end)
+            Button.Base.MouseButton1Up:Connect(function()
+                if Button.Disabled then
+                    return
+                end
+                TweenService:Create(Button.Base, TweenInfo.new(0.12), {
+                    BackgroundColor3 = Library:GetBetterColor(Library.Scheme.MainColor, 6),
+                }):Play()
             end)
 
             Button.Base.MouseButton1Click:Connect(function()
@@ -4066,16 +4091,59 @@ do
             Parent = Checkbox,
         })
 
+        local CheckboxScale = New("UIScale", {
+            Parent = Checkbox,
+        })
+
         local CheckImage = New("ImageLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
             Image = CheckIcon and CheckIcon.Url or "",
             ImageColor3 = "FontColor",
             ImageRectOffset = CheckIcon and CheckIcon.ImageRectOffset or Vector2.zero,
             ImageRectSize = CheckIcon and CheckIcon.ImageRectSize or Vector2.zero,
             ImageTransparency = 1,
-            Position = UDim2.fromOffset(2, 2),
-            Size = UDim2.new(1, -4, 1, -4),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = Toggle.Value and UDim2.new(1, -6, 1, -6) or UDim2.fromScale(0, 0),
             Parent = Checkbox,
         })
+
+        --// Hover / clique (precisa ficar DEPOIS de Checkbox, CheckboxStroke e CheckboxScale)
+        Button.MouseEnter:Connect(function()
+            if Toggle.Disabled or Toggle.Value then
+                return
+            end
+
+            TweenService:Create(CheckboxStroke, Library.TweenInfo, {
+                Color = Library.Scheme.AccentColor,
+            }):Play()
+            TweenService:Create(Label, Library.TweenInfo, { TextTransparency = 0.15 }):Play()
+        end)
+        Button.MouseLeave:Connect(function()
+            TweenService:Create(CheckboxScale, Library.TweenInfo, { Scale = 1 }):Play()
+
+            if Toggle.Disabled or Toggle.Value then
+                return
+            end
+
+            TweenService:Create(CheckboxStroke, Library.TweenInfo, {
+                Color = Library.Scheme.OutlineColor,
+            }):Play()
+            TweenService:Create(Label, Library.TweenInfo, { TextTransparency = 0.4 }):Play()
+        end)
+
+        Button.MouseButton1Down:Connect(function()
+            if Toggle.Disabled then
+                return
+            end
+            TweenService:Create(CheckboxScale, TweenInfo.new(0.08, Enum.EasingStyle.Quad), { Scale = 0.86 }):Play()
+        end)
+        Button.MouseButton1Up:Connect(function()
+            TweenService:Create(
+                CheckboxScale,
+                TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+                { Scale = 1 }
+            ):Play()
+        end)
 
         function Toggle:UpdateColors()
             Toggle:Display()
@@ -4086,11 +4154,16 @@ do
                 return
             end
 
+            local Checked = Toggle.Value
+            local CheckFull = UDim2.new(1, -6, 1, -6)
+            local CheckEmpty = UDim2.fromScale(0, 0)
+
             CheckboxStroke.Transparency = Toggle.Disabled and 0.5 or 0
 
             if Toggle.Disabled then
                 Label.TextTransparency = 0.8
-                CheckImage.ImageTransparency = Toggle.Value and 0.8 or 1
+                CheckImage.ImageTransparency = Checked and 0.8 or 1
+                CheckImage.Size = Checked and CheckFull or CheckEmpty
 
                 Checkbox.BackgroundColor3 = Library.Scheme.BackgroundColor
                 Library.Registry[Checkbox].BackgroundColor3 = "BackgroundColor"
@@ -4098,15 +4171,30 @@ do
                 return
             end
 
-            TweenService:Create(Label, Library.TweenInfo, {
-                TextTransparency = Toggle.Value and 0 or 0.4,
+            Library.Registry[Checkbox].BackgroundColor3 = Checked and "AccentColor" or "MainColor"
+            Library.Registry[CheckboxStroke].Color = Checked and "AccentColor" or "OutlineColor"
+            Library.Registry[CheckImage].ImageColor3 = Checked and "DarkColor" or "FontColor"
+            CheckImage.ImageColor3 = Checked and Library.Scheme.DarkColor or Library.Scheme.FontColor
+
+            TweenService:Create(Checkbox, Library.TweenInfo, {
+                BackgroundColor3 = Checked and Library.Scheme.AccentColor or Library.Scheme.MainColor,
             }):Play()
-            TweenService:Create(CheckImage, Library.TweenInfo, {
-                ImageTransparency = Toggle.Value and 0 or 1,
+            TweenService:Create(CheckboxStroke, Library.TweenInfo, {
+                Color = Checked and Library.Scheme.AccentColor or Library.Scheme.OutlineColor,
+            }):Play()
+            TweenService:Create(Label, Library.TweenInfo, {
+                TextTransparency = Checked and 0 or 0.4,
             }):Play()
 
-            Checkbox.BackgroundColor3 = Library.Scheme.MainColor
-            Library.Registry[Checkbox].BackgroundColor3 = "MainColor"
+            TweenService:Create(
+                CheckImage,
+                Checked and TweenInfo.new(0.26, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+                    or TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+                {
+                    ImageTransparency = Checked and 0 or 1,
+                    Size = Checked and CheckFull or CheckEmpty,
+                }
+            ):Play()
         end
 
         function Toggle:OnChanged(Func)
@@ -4367,8 +4455,12 @@ do
             Switch.BackgroundTransparency = Toggle.Disabled and 0.75 or 0
             SwitchStroke.Transparency = Toggle.Disabled and 0.75 or 0
 
-            Switch.BackgroundColor3 = Toggle.Value and Library.Scheme.AccentColor or Library.Scheme.MainColor
-            SwitchStroke.Color = Toggle.Value and Library.Scheme.AccentColor or Library.Scheme.OutlineColor
+            TweenService:Create(Switch, Library.TweenInfo, {
+                BackgroundColor3 = Toggle.Value and Library.Scheme.AccentColor or Library.Scheme.MainColor,
+            }):Play()
+            TweenService:Create(SwitchStroke, Library.TweenInfo, {
+                Color = Toggle.Value and Library.Scheme.AccentColor or Library.Scheme.OutlineColor,
+            }):Play()
 
             Library.Registry[Switch].BackgroundColor3 = Toggle.Value and "AccentColor" or "MainColor"
             Library.Registry[SwitchStroke].Color = Toggle.Value and "AccentColor" or "OutlineColor"
@@ -4389,7 +4481,7 @@ do
             TweenService:Create(Label, Library.TweenInfo, {
                 TextTransparency = Toggle.Value and 0 or 0.4,
             }):Play()
-            TweenService:Create(Ball, Library.TweenInfo, {
+            TweenService:Create(Ball, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
                 AnchorPoint = Vector2.new(Offset, 0),
                 Position = UDim2.fromScale(Offset, 0),
             }):Play()
@@ -4794,7 +4886,9 @@ do
             end
 
             local X = (Slider.Value - Slider.Min) / (Slider.Max - Slider.Min)
-            Fill.Size = UDim2.fromScale(X, 1)
+            TweenService:Create(Fill, TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                Size = UDim2.fromScale(X, 1),
+            }):Play()
         end
 
         function Slider:OnChanged(Func)
@@ -5309,13 +5403,14 @@ do
                     TextXAlignment = Enum.TextXAlignment.Left,
                     Parent = MenuTable.Menu,
                 })
-                New("UIPadding", {
+                local ButtonPadding = New("UIPadding", {
                     PaddingLeft = UDim.new(0, 7),
                     PaddingRight = UDim.new(0, 7),
                     Parent = Button,
                 })
 
                 local Selected
+
                 if Info.Multi then
                     Selected = Dropdown.Value[Value]
                 else
@@ -5358,6 +5453,20 @@ do
                         Library:SafeCallback(Dropdown.Changed, Dropdown.Value)
                     end)
                 end
+
+                Button.MouseEnter:Connect(function()
+                    if IsDisabled or Selected then
+                        return
+                    end
+                    TweenService:Create(Button, Library.TweenInfo, { TextTransparency = 0.15 }):Play()
+                    TweenService:Create(ButtonPadding, Library.TweenInfo, { PaddingLeft = UDim.new(0, 11) }):Play()
+                end)
+                Button.MouseLeave:Connect(function()
+                    if not IsDisabled and not Selected then
+                        TweenService:Create(Button, Library.TweenInfo, { TextTransparency = 0.5 }):Play()
+                    end
+                    TweenService:Create(ButtonPadding, Library.TweenInfo, { PaddingLeft = UDim.new(0, 7) }):Play()
+                end)
 
                 Table:UpdateButton()
                 Dropdown:Display()
@@ -6193,12 +6302,6 @@ do
             DepboxContainer.Size = UDim2.new(1, 0, 0, DepboxList.AbsoluteContentSize.Y / Library.DPIScale)
             Groupbox:Resize()
         end
-
-        DepGroupboxList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-            if DepGroupbox.Visible then
-                DepGroupbox:Resize()
-            end
-        end)
 
         function Depbox:Update(CancelSearch)
             for _, Dependency in Depbox.Dependencies do
@@ -7168,15 +7271,19 @@ function Library:CreateWindow(WindowInfo)
 
         --// Título centralizado no header inteiro (estilo minimalista)
         local HeaderTitleText = WindowInfo.HubTitle or WindowInfo.Title
-        local X = Library:GetTextBounds(HeaderTitleText, Library.Scheme.Font, 15, TopBar.AbsoluteSize.X - 140)
         WindowTitle = New("TextLabel", {
             AnchorPoint = Vector2.new(0.5, 0.5),
+            AutomaticSize = Enum.AutomaticSize.X,
             BackgroundTransparency = 1,
+            FontFace = Font.new(
+                Font.fromEnum(WindowInfo.HubTitleFont or Enum.Font.Jura).Family,
+                Enum.FontWeight.Medium
+            ),
             Position = UDim2.fromScale(0.5, 0.5),
-            Size = UDim2.new(0, X, 0, 20),
+            Size = UDim2.fromOffset(0, 26),
             Text = HeaderTitleText,
-            TextSize = 15,
-            TextTransparency = 0.15,
+            TextSize = WindowInfo.HubTitleSize or 20,
+            TextTransparency = 0,
             ZIndex = 1,
             Parent = TopBar,
         })
@@ -7296,13 +7403,24 @@ function Library:CreateWindow(WindowInfo)
                 Parent = HBtn,
             })
 
+            local IsClose = IconName == "x"
+
             HBtn.MouseEnter:Connect(function()
-                TweenService:Create(HBtn, Library.TweenInfo, { BackgroundTransparency = 0.85 }):Play()
-                TweenService:Create(HIcon, Library.TweenInfo, { ImageTransparency = 0 }):Play()
+                TweenService:Create(HBtn, Library.TweenInfo, {
+                    BackgroundTransparency = 0.85,
+                    BackgroundColor3 = IsClose and Library.Scheme.RedColor or Library.Scheme.MainColor,
+                }):Play()
+                TweenService:Create(HIcon, Library.TweenInfo, {
+                    ImageTransparency = 0,
+                    ImageColor3 = IsClose and Library.Scheme.RedColor or Library.Scheme.FontColor,
+                }):Play()
             end)
             HBtn.MouseLeave:Connect(function()
                 TweenService:Create(HBtn, Library.TweenInfo, { BackgroundTransparency = 1 }):Play()
-                TweenService:Create(HIcon, Library.TweenInfo, { ImageTransparency = 0.35 }):Play()
+                TweenService:Create(HIcon, Library.TweenInfo, {
+                    ImageTransparency = 0.35,
+                    ImageColor3 = Library.Scheme.FontColor,
+                }):Play()
             end)
 
             HeaderIconButtons[IconName] = { Button = HBtn, Icon = HIcon }
@@ -8700,44 +8818,23 @@ function Library:CreateWindow(WindowInfo)
                 }
 
                 function Tab:Show()
-                    if Library.ActiveTab then
-                        Library.ActiveTab:Hide()
+                    if Tabbox.ActiveTab then
+                        Tabbox.ActiveTab:Hide()
                     end
 
-                    TweenService:Create(TabButton, NavAnim, {
-                        BackgroundTransparency = 0.92,
-                    }):Play()
-                    TweenService:Create(TabIndicator, NavAnim, {
+                    TweenService:Create(ButtonLabel, TabTweenInfo, { TextTransparency = 0 }):Play()
+                    if ButtonIcon then
+                        TweenService:Create(ButtonIcon, TabTweenInfo, { ImageTransparency = 0 }):Play()
+                    end
+                    TweenService:Create(Indicator, TabTweenInfo, {
                         BackgroundTransparency = 0,
-                        Size = UDim2.fromOffset(NavigationConfig.IndicatorWidth, NavigationConfig.IconSize + 10),
+                        Size = UDim2.new(0.5, 0, 0, 2),
                     }):Play()
-                    if TabIcon then
-                        TweenService:Create(TabIcon, NavAnim, {
-                            ImageTransparency = NavigationConfig.ActiveIconTransparency,
-                        }):Play()
-                    end
+                    Line.Visible = false
+                    Container.Visible = true
 
-                    TabContainer.Visible = true
-                    Library.ActiveTab = Tab
-
-                    -- Fade + leve subida + scale ao trocar de tab. Anima o TabScroll (o frame de
-                    -- rolagem em si), nunca seus filhos — que continuam 100% controlados pelo
-                    -- TabBodyLayout. Cancela uma troca anterior se o usuário clicar rápido demais.
-                    if Tab._SwitchTween then
-                        Tab._SwitchTween:Cancel()
-                    end
-
-                    local SwitchScale = TabScroll:FindFirstChildOfClass("UIScale") or New("UIScale", { Parent = TabScroll })
-                    TabScroll.Position = UDim2.fromOffset(0, 6)
-                    SwitchScale.Scale = 0.985
-
-                    local SwitchInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-                    local SwitchTween = TweenService:Create(TabScroll, SwitchInfo, { Position = UDim2.fromOffset(0, 0) })
-                    local SwitchScaleTween = TweenService:Create(SwitchScale, SwitchInfo, { Scale = 1 })
-
-                    Tab._SwitchTween = SwitchTween
-                    SwitchTween:Play()
-                    SwitchScaleTween:Play()
+                    Tabbox.ActiveTab = Tab
+                    Tab:Resize()
 
                     if Library.Searching then
                         Library:UpdateSearch(Library.SearchText)
@@ -8781,7 +8878,7 @@ function Library:CreateWindow(WindowInfo)
                 Tabbox.Tabs[Name] = Tab
                 Tabbox:UpdateCorners()
 
-                Library:PlayElementEntrance({ Holder = Tabs }, TabButton)
+                Library:PlayElementEntrance({ Holder = Container }, Button)
 
                 return Tab
             end
@@ -8811,6 +8908,10 @@ function Library:CreateWindow(WindowInfo)
             if Library.ActiveTab == Tab then
                 return
             end
+
+            TweenService:Create(TabButton, NavAnim, {
+                BackgroundTransparency = Hovering and 0.96 or 1,
+            }):Play()
 
             if TabIcon then
                 TweenService:Create(TabIcon, NavAnim, {
@@ -8842,6 +8943,19 @@ function Library:CreateWindow(WindowInfo)
             Tab:RefreshSides()
 
             Library.ActiveTab = Tab
+
+            if Tab._SwitchTween then
+                Tab._SwitchTween:Cancel()
+            end
+
+            local SwitchScale = TabScroll:FindFirstChildOfClass("UIScale") or New("UIScale", { Parent = TabScroll })
+            TabScroll.Position = UDim2.fromOffset(0, 8)
+            SwitchScale.Scale = 0.985
+
+            local SwitchInfo = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            Tab._SwitchTween = TweenService:Create(TabScroll, SwitchInfo, { Position = UDim2.fromOffset(0, 0) })
+            Tab._SwitchTween:Play()
+            TweenService:Create(SwitchScale, SwitchInfo, { Scale = 1 }):Play()
 
             if Library.Searching then
                 Library:UpdateSearch(Library.SearchText)
