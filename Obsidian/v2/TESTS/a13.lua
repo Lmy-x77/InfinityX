@@ -4072,6 +4072,42 @@ do
             end)
         end
 
+        local Checkbox = New("Frame", {
+            BackgroundColor3 = "MainColor",
+            Size = UDim2.fromScale(1, 1),
+            SizeConstraint = Enum.SizeConstraint.RelativeYY,
+            Parent = Button,
+        })
+        table.insert(
+            Library.Corners,
+            New("UICorner", {
+                CornerRadius = UDim.new(0, Library.CornerRadius / 2),
+                Parent = Checkbox,
+            })
+        )
+
+        local CheckboxStroke = New("UIStroke", {
+            Color = "OutlineColor",
+            Parent = Checkbox,
+        })
+
+        local CheckboxScale = New("UIScale", {
+            Parent = Checkbox,
+        })
+
+        local CheckImage = New("ImageLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Image = CheckIcon and CheckIcon.Url or "",
+            ImageColor3 = "FontColor",
+            ImageRectOffset = CheckIcon and CheckIcon.ImageRectOffset or Vector2.zero,
+            ImageRectSize = CheckIcon and CheckIcon.ImageRectSize or Vector2.zero,
+            ImageTransparency = 1,
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = Toggle.Value and UDim2.new(1, -6, 1, -6) or UDim2.fromScale(0, 0),
+            Parent = Checkbox,
+        })
+
+        --// Hover / clique (precisa ficar DEPOIS de Checkbox, CheckboxStroke e CheckboxScale)
         Button.MouseEnter:Connect(function()
             if Toggle.Disabled or Toggle.Value then
                 return
@@ -4108,41 +4144,6 @@ do
                 { Scale = 1 }
             ):Play()
         end)
-
-        local Checkbox = New("Frame", {
-            BackgroundColor3 = "MainColor",
-            Size = UDim2.fromScale(1, 1),
-            SizeConstraint = Enum.SizeConstraint.RelativeYY,
-            Parent = Button,
-        })
-        table.insert(
-            Library.Corners,
-            New("UICorner", {
-                CornerRadius = UDim.new(0, Library.CornerRadius / 2),
-                Parent = Checkbox,
-            })
-        )
-
-        local CheckboxStroke = New("UIStroke", {
-            Color = "OutlineColor",
-            Parent = Checkbox,
-        })
-
-        local CheckboxScale = New("UIScale", {
-            Parent = Checkbox,
-        })
-
-        local CheckImage = New("ImageLabel", {
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Image = CheckIcon and CheckIcon.Url or "",
-            ImageColor3 = "FontColor",
-            ImageRectOffset = CheckIcon and CheckIcon.ImageRectOffset or Vector2.zero,
-            ImageRectSize = CheckIcon and CheckIcon.ImageRectSize or Vector2.zero,
-            ImageTransparency = 1,
-            Position = UDim2.fromScale(0.5, 0.5),
-            Size = Toggle.Value and UDim2.new(1, -6, 1, -6) or UDim2.fromScale(0, 0),
-            Parent = Checkbox,
-        })
 
         function Toggle:UpdateColors()
             Toggle:Display()
