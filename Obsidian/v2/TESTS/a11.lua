@@ -7274,7 +7274,7 @@ function Library:CreateWindow(WindowInfo)
             AnchorPoint = Vector2.new(0.5, 0.5),
             AutomaticSize = Enum.AutomaticSize.X,
             BackgroundTransparency = 1,
-            FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold),
+                        FontFace = Font.new(Font.fromEnum(WindowInfo.HubTitleFont or Enum.Font.Montserrat).Family, Enum.FontWeight.Bold),
             Position = UDim2.fromScale(0.5, 0.5),
             Size = UDim2.fromOffset(0, 26),
             Text = HeaderTitleText,
