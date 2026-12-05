@@ -4072,6 +4072,43 @@ do
             end)
         end
 
+        Button.MouseEnter:Connect(function()
+            if Toggle.Disabled or Toggle.Value then
+                return
+            end
+
+            TweenService:Create(CheckboxStroke, Library.TweenInfo, {
+                Color = Library.Scheme.AccentColor,
+            }):Play()
+            TweenService:Create(Label, Library.TweenInfo, { TextTransparency = 0.15 }):Play()
+        end)
+        Button.MouseLeave:Connect(function()
+            TweenService:Create(CheckboxScale, Library.TweenInfo, { Scale = 1 }):Play()
+
+            if Toggle.Disabled or Toggle.Value then
+                return
+            end
+
+            TweenService:Create(CheckboxStroke, Library.TweenInfo, {
+                Color = Library.Scheme.OutlineColor,
+            }):Play()
+            TweenService:Create(Label, Library.TweenInfo, { TextTransparency = 0.4 }):Play()
+        end)
+
+        Button.MouseButton1Down:Connect(function()
+            if Toggle.Disabled then
+                return
+            end
+            TweenService:Create(CheckboxScale, TweenInfo.new(0.08, Enum.EasingStyle.Quad), { Scale = 0.86 }):Play()
+        end)
+        Button.MouseButton1Up:Connect(function()
+            TweenService:Create(
+                CheckboxScale,
+                TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+                { Scale = 1 }
+            ):Play()
+        end)
+
         local Checkbox = New("Frame", {
             BackgroundColor3 = "MainColor",
             Size = UDim2.fromScale(1, 1),
@@ -4091,14 +4128,19 @@ do
             Parent = Checkbox,
         })
 
+        local CheckboxScale = New("UIScale", {
+            Parent = Checkbox,
+        })
+
         local CheckImage = New("ImageLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
             Image = CheckIcon and CheckIcon.Url or "",
             ImageColor3 = "FontColor",
             ImageRectOffset = CheckIcon and CheckIcon.ImageRectOffset or Vector2.zero,
             ImageRectSize = CheckIcon and CheckIcon.ImageRectSize or Vector2.zero,
             ImageTransparency = 1,
-            Position = UDim2.fromOffset(2, 2),
-            Size = UDim2.new(1, -4, 1, -4),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = Toggle.Value and UDim2.new(1, -6, 1, -6) or UDim2.fromScale(0, 0),
             Parent = Checkbox,
         })
 
@@ -4111,11 +4153,16 @@ do
                 return
             end
 
+            local Checked = Toggle.Value
+            local CheckFull = UDim2.new(1, -6, 1, -6)
+            local CheckEmpty = UDim2.fromScale(0, 0)
+
             CheckboxStroke.Transparency = Toggle.Disabled and 0.5 or 0
 
             if Toggle.Disabled then
                 Label.TextTransparency = 0.8
-                CheckImage.ImageTransparency = Toggle.Value and 0.8 or 1
+                CheckImage.ImageTransparency = Checked and 0.8 or 1
+                CheckImage.Size = Checked and CheckFull or CheckEmpty
 
                 Checkbox.BackgroundColor3 = Library.Scheme.BackgroundColor
                 Library.Registry[Checkbox].BackgroundColor3 = "BackgroundColor"
@@ -4123,15 +4170,30 @@ do
                 return
             end
 
-            TweenService:Create(Label, Library.TweenInfo, {
-                TextTransparency = Toggle.Value and 0 or 0.4,
+            Library.Registry[Checkbox].BackgroundColor3 = Checked and "AccentColor" or "MainColor"
+            Library.Registry[CheckboxStroke].Color = Checked and "AccentColor" or "OutlineColor"
+            Library.Registry[CheckImage].ImageColor3 = Checked and "DarkColor" or "FontColor"
+            CheckImage.ImageColor3 = Checked and Library.Scheme.DarkColor or Library.Scheme.FontColor
+
+            TweenService:Create(Checkbox, Library.TweenInfo, {
+                BackgroundColor3 = Checked and Library.Scheme.AccentColor or Library.Scheme.MainColor,
             }):Play()
-            TweenService:Create(CheckImage, Library.TweenInfo, {
-                ImageTransparency = Toggle.Value and 0 or 1,
+            TweenService:Create(CheckboxStroke, Library.TweenInfo, {
+                Color = Checked and Library.Scheme.AccentColor or Library.Scheme.OutlineColor,
+            }):Play()
+            TweenService:Create(Label, Library.TweenInfo, {
+                TextTransparency = Checked and 0 or 0.4,
             }):Play()
 
-            Checkbox.BackgroundColor3 = Library.Scheme.MainColor
-            Library.Registry[Checkbox].BackgroundColor3 = "MainColor"
+            TweenService:Create(
+                CheckImage,
+                Checked and TweenInfo.new(0.26, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+                    or TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+                {
+                    ImageTransparency = Checked and 0 or 1,
+                    Size = Checked and CheckFull or CheckEmpty,
+                }
+            ):Play()
         end
 
         function Toggle:OnChanged(Func)
@@ -7208,15 +7270,16 @@ function Library:CreateWindow(WindowInfo)
 
         --// Título centralizado no header inteiro (estilo minimalista)
         local HeaderTitleText = WindowInfo.HubTitle or WindowInfo.Title
-        local X = Library:GetTextBounds(HeaderTitleText, Library.Scheme.Font, 15, TopBar.AbsoluteSize.X - 140)
         WindowTitle = New("TextLabel", {
             AnchorPoint = Vector2.new(0.5, 0.5),
+            AutomaticSize = Enum.AutomaticSize.X,
             BackgroundTransparency = 1,
+            FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold),
             Position = UDim2.fromScale(0.5, 0.5),
-            Size = UDim2.new(0, X, 0, 20),
+            Size = UDim2.fromOffset(0, 26),
             Text = HeaderTitleText,
-            TextSize = 15,
-            TextTransparency = 0.15,
+            TextSize = WindowInfo.HubTitleSize or 20,
+            TextTransparency = 0,
             ZIndex = 1,
             Parent = TopBar,
         })
