@@ -6657,11 +6657,39 @@ do
                     return
                 end
 
-                local ContentHeight = TabList.AbsoluteContentSize.Y / Library.DPIScale + 11
+                local ContentHeight = (TabList.AbsoluteContentSize.Y / Library.DPIScale) + 11
+
                 TabContainer.Size = UDim2.new(1, 0, 0, ContentHeight)
                 TabboxWrapper.Size = UDim2.new(1, 0, 0, 37 + ContentHeight)
+
                 Groupbox:Resize()
             end
+
+            --// Automatic nested TabBox resize
+            local ResizeQueued = false
+
+            local function QueueResize()
+                if ResizeQueued then
+                    return
+                end
+
+                ResizeQueued = true
+
+                task.defer(function()
+                    ResizeQueued = false
+
+                    if TabContainer.Parent and TabboxWrapper.Parent and InnerTabbox.ActiveTab == Tab then
+                        Tab:Resize()
+                    end
+                end)
+            end
+
+            Library:GiveSignal(
+                TabList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(QueueResize)
+            )
+
+            Library:GiveSignal(TabContainer.ChildAdded:Connect(QueueResize))
+            Library:GiveSignal(TabContainer.ChildRemoved:Connect(QueueResize))
 
             -- Auto-show first tab
             if not InnerTabbox.ActiveTab then
@@ -9370,25 +9398,16 @@ function Library:CreateWindow(WindowInfo)
                     Tabbox.ActiveTab = nil
                 end
 
-                -- Auto-show first tab
-                if not InnerTabbox.ActiveTab then
-                    Tab:Show()
-                end
-
                 function Tab:Resize()
-                    if InnerTabbox.ActiveTab ~= Tab then
+                    if Tabbox.ActiveTab ~= Tab then
                         return
                     end
 
-                    local ContentHeight = (TabList.AbsoluteContentSize.Y / Library.DPIScale) + 11
-
-                    TabContainer.Size = UDim2.new(1, 0, 0, ContentHeight)
-                    TabboxWrapper.Size = UDim2.new(1, 0, 0, 37 + ContentHeight)
-
-                    Groupbox:Resize()
+                    local ContentHeight = List.AbsoluteContentSize.Y / Library.DPIScale
+                    TabboxHolder.Size = UDim2.new(1, 0, 0, math.ceil(ContentHeight) + 49)
                 end
 
-                --// Automatic Tabbox Resize
+                --// Automatic top-level TabBox resize
                 local ResizeQueued = false
 
                 local function QueueResize()
@@ -9401,14 +9420,14 @@ function Library:CreateWindow(WindowInfo)
                     task.defer(function()
                         ResizeQueued = false
 
-                        if InnerTabbox.ActiveTab == Tab and TabContainer.Parent then
+                        if Tabbox.ActiveTab == Tab and TabboxHolder.Parent then
                             Tab:Resize()
                         end
                     end)
                 end
 
                 Library:GiveSignal(
-                    TabList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(QueueResize)
+                    List:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(QueueResize)
                 )
 
                 function Tab:UpdateCorners()
