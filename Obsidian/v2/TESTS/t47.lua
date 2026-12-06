@@ -234,6 +234,24 @@ local UI_CONFIG = {
     CornerRadius = 6,
     HeaderHeight = 35,
     AnimTime = 0.18,
+
+    --// Window Entrance
+    IntroWidth = 460,
+    IntroHeight = 320,
+
+    MobileIntroWidth = 360,
+    MobileIntroHeight = 250,
+    MobileWindowScale = 0.90,
+    MobileSplashScale = 0.85,
+
+    IntroRevealDuration = 1.0,
+    IntroLogoDuration = 0.9,
+    IntroTitleDelay = 0.3,
+    IntroTitleDuration = 0.7,
+    IntroLoadingDuration = 3.4,
+    IntroLoadingFadeDuration = 0.5,
+    IntroExpandDuration = 1.3,
+    IntroBrandFadeDuration = 0.65,
 }
 
 local NavigationConfig = {
@@ -321,7 +339,7 @@ local Templates = {
         ScriptVersion = "",
         Footer = "No Footer",
         Position = UDim2.fromOffset(6, 6),
-        Size = UDim2.fromOffset(720, 600),
+        Size = UDim2.fromOffset(880, 620),
         IconSize = UDim2.fromOffset(30, 30),
         AutoShow = true,
         Center = true,
@@ -1081,7 +1099,13 @@ function Library:SetDPIScale(DPIScale: number)
     Library.MinSize = Library.OriginalMinSize * Library.DPIScale
 
     for _, UIScale in Library.Scales do
-        UIScale.Scale = Library.DPIScale
+        local ScaleMultiplier = 1
+
+        if UIScale == Library.MainFrameScale and Library.IsMobile then
+            ScaleMultiplier = UI_CONFIG.MobileWindowScale
+        end
+
+        UIScale.Scale = Library.DPIScale * ScaleMultiplier
     end
 
     for _, Option in Options do
@@ -1718,12 +1742,12 @@ function Library:RunElementEntrance(Holder: GuiObject, MatchColor: Color3, Delay
     end)
 end
 
-function Library:FlushPendingEntrances()
+function Library:FlushPendingEntrances(BaseDelay: number?)
     local Queue = Library.PendingEntrances
     Library.PendingEntrances = {}
 
     for Index, Entry in ipairs(Queue) do
-        local Delay = math.min((Index - 1) * 0.025, 0.5)
+        local Delay = (BaseDelay or 0) + math.min((Index - 1) * 0.025, 0.5)
         Library:RunElementEntrance(Entry.Holder, Entry.Color, Delay)
     end
 end
@@ -1733,16 +1757,16 @@ function Library:RunTabEntrance(TabButtonInstance, Delay)
         return
     end
 
+    Library:RunElementEntrance(
+        TabButtonInstance,
+        Library:GetBetterColor(Library.Scheme.BackgroundColor, -1),
+        Delay
+    )
+
     task.delay(Delay, function()
         if Library.Unloaded or not TabButtonInstance.Parent then
             return
         end
-
-        Library:RunElementEntrance(
-            TabButtonInstance,
-            Library:GetBetterColor(Library.Scheme.BackgroundColor, -1),
-            0
-        )
 
         for _, Child in TabButtonInstance:GetChildren() do
             if Child:IsA("ImageLabel") then
@@ -1773,12 +1797,12 @@ function Library:PlayTabEntrance(TabButtonInstance)
     end
 end
 
-function Library:FlushPendingTabEntrances()
+function Library:FlushPendingTabEntrances(BaseDelay: number?)
     local Queue = Library.PendingTabEntrances
     Library.PendingTabEntrances = {}
 
     for Index, TabButtonInstance in ipairs(Queue) do
-        local Delay = math.min((Index - 1) * 0.045, 0.4)
+        local Delay = (BaseDelay or 0) + math.min((Index - 1) * 0.045, 0.4)
         Library:RunTabEntrance(TabButtonInstance, Delay)
     end
 
@@ -6633,11 +6657,39 @@ do
                     return
                 end
 
-                local ContentHeight = TabList.AbsoluteContentSize.Y / Library.DPIScale + 11
+                local ContentHeight = (TabList.AbsoluteContentSize.Y / Library.DPIScale) + 11
+
                 TabContainer.Size = UDim2.new(1, 0, 0, ContentHeight)
                 TabboxWrapper.Size = UDim2.new(1, 0, 0, 37 + ContentHeight)
+
                 Groupbox:Resize()
             end
+
+            --// Automatic nested TabBox resize
+            local ResizeQueued = false
+
+            local function QueueResize()
+                if ResizeQueued then
+                    return
+                end
+
+                ResizeQueued = true
+
+                task.defer(function()
+                    ResizeQueued = false
+
+                    if TabContainer.Parent and TabboxWrapper.Parent and InnerTabbox.ActiveTab == Tab then
+                        Tab:Resize()
+                    end
+                end)
+            end
+
+            Library:GiveSignal(
+                TabList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(QueueResize)
+            )
+
+            Library:GiveSignal(TabContainer.ChildAdded:Connect(QueueResize))
+            Library:GiveSignal(TabContainer.ChildRemoved:Connect(QueueResize))
 
             -- Auto-show first tab
             if not InnerTabbox.ActiveTab then
@@ -7183,6 +7235,12 @@ function Library:CreateWindow(WindowInfo)
         MainFrameScale = New("UIScale", {
             Parent = MainFrame,
         })
+
+        Library.MainFrameScale = MainFrameScale
+
+        MainFrameScale.Scale = Library.DPIScale *
+            (Library.IsMobile and UI_CONFIG.MobileWindowScale or 1)
+
         table.insert(Library.Scales, MainFrameScale)
         MainOutline, MainShadowOutline = Library:AddOutline(MainFrame)
 
@@ -7263,9 +7321,9 @@ function Library:CreateWindow(WindowInfo)
                 Size = WindowInfo.IconSize,
                 Text = WindowInfo.Title:sub(1, 1),
                 TextSize = 16,
-                TextColor3 = "AccentColor",
                 Parent = TitleHolder,
             })
+            WindowIcon.TextColor3 = Library.Scheme.AccentColor
             Library.Registry[WindowIcon].TextColor3 = "AccentColor"
         end
 
@@ -7685,82 +7743,568 @@ function Library:CreateWindow(WindowInfo)
         })
     end
 
+    --// InfinityX Splash Screen \\--
+    local SplashFont = Font.new(
+        Font.fromEnum(WindowInfo.HubTitleFont or Enum.Font.Jura).Family,
+        Enum.FontWeight.Medium
+    )
+
+    local SplashLogoSize = 76
+    local SplashLogoCenter = UDim2.new(0.5, 0, 0, 46)
+    local SplashTitleShown = UDim2.new(0.5, 0, 0, 98)
+    local SplashTitleHidden = UDim2.new(0.5, 0, 0, 110)
+
+    local function SetAccentText(Label)
+        Label.TextColor3 = Library.Scheme.AccentColor
+        if Library.Registry[Label] then
+            Library.Registry[Label].TextColor3 = "AccentColor"
+        end
+    end
+
+    local SplashOverlay = New("Frame", {
+        Active = true, --// bloqueia cliques na UI enquanto a intro roda
+        BackgroundColor3 = function()
+            return Library:GetBetterColor(Library.Scheme.BackgroundColor, -1)
+        end,
+        ClipsDescendants = true,
+        Size = UDim2.fromScale(1, 1),
+        Visible = false,
+        ZIndex = 1000,
+        Parent = MainFrame,
+    })
+    table.insert(
+        Library.Corners,
+        New("UICorner", {
+            CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
+            Parent = SplashOverlay,
+        })
+    )
+
+    --// Conteúdo centralizado (escala junto no mobile)
+    local SplashContent = New("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundTransparency = 1,
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(300, 200),
+        ZIndex = 1001,
+        Parent = SplashOverlay,
+    })
+    New("UIScale", {
+        Scale = Library.IsMobile and UI_CONFIG.MobileSplashScale or 1,
+        Parent = SplashContent,
+    })
+
+    --// Anel pulsante atrás da logo
+    local SplashRing = New("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundTransparency = 1,
+        Position = SplashLogoCenter,
+        Size = UDim2.fromOffset(SplashLogoSize, SplashLogoSize),
+        ZIndex = 1001,
+        Parent = SplashContent,
+    })
+    New("UICorner", {
+        CornerRadius = UDim.new(1, 0),
+        Parent = SplashRing,
+    })
+    local SplashRingStroke = New("UIStroke", {
+        Color = "AccentColor",
+        Thickness = 1.5,
+        Transparency = 1,
+        Parent = SplashRing,
+    })
+
+    --// Logo
+    local IsImageLogo = WindowIcon:IsA("ImageLabel")
+    local SplashLogo
+    local LogoHidden, LogoShown, LogoExit
+
+    if IsImageLogo then
+        LogoHidden = {
+            ImageTransparency = 1,
+            Size = UDim2.fromOffset(SplashLogoSize * 0.7, SplashLogoSize * 0.7),
+        }
+        LogoShown = {
+            ImageTransparency = 0,
+            Size = UDim2.fromOffset(SplashLogoSize, SplashLogoSize),
+        }
+        LogoExit = {
+            ImageTransparency = 1,
+            Size = UDim2.fromOffset(SplashLogoSize * 1.35, SplashLogoSize * 1.35),
+        }
+
+        SplashLogo = New("ImageLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Image = WindowIcon.Image,
+            ImageColor3 = WindowIcon.ImageColor3,
+            ImageRectOffset = WindowIcon.ImageRectOffset,
+            ImageRectSize = WindowIcon.ImageRectSize,
+            ImageTransparency = 1,
+            Position = SplashLogoCenter,
+            ScaleType = Enum.ScaleType.Fit,
+            Size = LogoHidden.Size,
+            ZIndex = 1002,
+            Parent = SplashContent,
+        })
+    else
+        LogoHidden = { TextTransparency = 1, TextSize = 30 }
+        LogoShown = { TextTransparency = 0, TextSize = 48 }
+        LogoExit = { TextTransparency = 1, TextSize = 64 }
+
+        SplashLogo = New("TextLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            BackgroundTransparency = 1,
+            FontFace = SplashFont,
+            Position = SplashLogoCenter,
+            Size = UDim2.fromOffset(SplashLogoSize, SplashLogoSize),
+            Text = WindowIcon.Text,
+            TextSize = 30,
+            TextTransparency = 1,
+            ZIndex = 1002,
+            Parent = SplashContent,
+        })
+        SetAccentText(SplashLogo)
+    end
+
+    --// Título + subtítulo (versão)
+    local SplashTitle = New("TextLabel", {
+        AnchorPoint = Vector2.new(0.5, 0),
+        BackgroundTransparency = 1,
+        FontFace = SplashFont,
+        Position = SplashTitleHidden,
+        Size = UDim2.new(1, 0, 0, 30),
+        Text = WindowInfo.HubTitle or WindowInfo.Title,
+        TextSize = 24,
+        TextTransparency = 1,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 1002,
+        Parent = SplashContent,
+    })
+
+    local SubtitleText = tostring(WindowInfo.ScriptVersion or "")
+    local SplashSubtitle = New("TextLabel", {
+        AnchorPoint = Vector2.new(0.5, 0),
+        BackgroundTransparency = 1,
+        FontFace = SplashFont,
+        Position = UDim2.new(0.5, 0, 0, 130),
+        Size = UDim2.new(1, 0, 0, 16),
+        Text = SubtitleText,
+        TextSize = 13,
+        TextTransparency = 1,
+        Visible = SubtitleText ~= "",
+        ZIndex = 1002,
+        Parent = SplashContent,
+    })
+
+    --// Status + porcentagem
+    local LoadingStatus = New("TextLabel", {
+        BackgroundTransparency = 1,
+        FontFace = SplashFont,
+        Position = UDim2.fromOffset(0, 160),
+        Size = UDim2.new(0.75, 0, 0, 16),
+        Text = "",
+        TextSize = 12,
+        TextTransparency = 1,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 1002,
+        Parent = SplashContent,
+    })
+
+    local LoadingPercent = New("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0),
+        BackgroundTransparency = 1,
+        FontFace = SplashFont,
+        Position = UDim2.new(1, 0, 0, 160),
+        Size = UDim2.new(0.25, 0, 0, 16),
+        Text = "0%",
+        TextSize = 12,
+        TextTransparency = 1,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        ZIndex = 1002,
+        Parent = SplashContent,
+    })
+    SetAccentText(LoadingPercent)
+
+    --// Barra
+    local LoadingTrack = New("Frame", {
+        BackgroundColor3 = "OutlineColor",
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(0, 182),
+        Size = UDim2.new(1, 0, 0, 6),
+        Visible = false,
+        ZIndex = 1002,
+        Parent = SplashContent,
+    })
+    New("UICorner", {
+        CornerRadius = UDim.new(1, 0),
+        Parent = LoadingTrack,
+    })
+
+    local LoadingFill = New("Frame", {
+        BackgroundColor3 = "WhiteColor",
+        Size = UDim2.fromScale(0, 1),
+        ZIndex = 1003,
+        Parent = LoadingTrack,
+    })
+    New("UICorner", {
+        CornerRadius = UDim.new(1, 0),
+        Parent = LoadingFill,
+    })
+    New("UIGradient", {
+        Color = ColorSequence.new(
+            Library.Scheme.AccentColor,
+            Library:GetLighterColor(Library.Scheme.AccentColor)
+        ),
+        Parent = LoadingFill,
+    })
+
+    --// Etapas da barra (com informações reais da sua UI)
+    local LoadingStages = {
+        {
+            Weight = 12,
+            Text = function()
+                return "Initializing core"
+            end,
+        },
+        {
+            Weight = 16,
+            Text = function()
+                return FetchIcons and "Loading icon pack" or "Using fallback icons"
+            end,
+        },
+        {
+            Weight = 24,
+            Text = function()
+                local Amount = GetTableSize(Library.Tabs)
+                if Amount <= 0 then
+                    return "Building tabs"
+                end
+                return string.format("Building %d %s", Amount, Amount == 1 and "tab" or "tabs")
+            end,
+        },
+        {
+            Weight = 24,
+            Text = function()
+                local Amount = GetTableSize(Toggles)
+                    + GetTableSize(Options)
+                    + GetTableSize(Buttons)
+                    + GetTableSize(Labels)
+                if Amount <= 0 then
+                    return "Preparing components"
+                end
+                return string.format("Preparing %d components", Amount)
+            end,
+        },
+        {
+            Weight = 12,
+            Text = function()
+                return "Applying theme"
+            end,
+        },
+        {
+            Weight = 12,
+            Text = function()
+                return "Welcome, " .. LocalPlayer.DisplayName
+            end,
+        },
+    }
+
+    local StatusToken = 0
+
+    local function SetStatus(Text)
+        Text = string.upper(Text)
+        StatusToken += 1
+        local Token = StatusToken
+
+        if LoadingStatus.Text == "" then
+            LoadingStatus.Text = Text
+            return
+        end
+
+        local FadeOut = TweenService:Create(
+            LoadingStatus,
+            TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+            { TextTransparency = 1 }
+        )
+        FadeOut.Completed:Once(function()
+            if Token ~= StatusToken or Library.Unloaded then
+                return
+            end
+
+            LoadingStatus.Text = Text
+            TweenService:Create(
+                LoadingStatus,
+                TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                { TextTransparency = 0.15 }
+            ):Play()
+        end)
+        FadeOut:Play()
+    end
+
+    local function SetProgress(Value)
+        LoadingFill.Size = UDim2.fromScale(math.clamp(Value / 100, 0, 1), 1)
+        LoadingPercent.Text = string.format("%d%%", math.floor(Value + 0.5))
+    end
+
     local function PlayWindowEntrance()
-        -- Protege contra CreateWindow chamado mais de uma vez: cancela tweens de entrada
-        -- anteriores em vez de deixá-los acumular ou rodar em paralelo com os novos.
-        for _, T in Library.ActiveEntranceTweens do
-            if T and T.PlaybackState == Enum.PlaybackState.Playing then
-                T:Cancel()
+        --// Cancela tweens de uma entrada anterior
+        for _, Tween in Library.ActiveEntranceTweens do
+            if Tween and Tween.PlaybackState == Enum.PlaybackState.Playing then
+                Tween:Cancel()
             end
         end
         table.clear(Library.ActiveEntranceTweens)
 
-        local GoalPosition = MainFrame.Position
-        local StartPosition = GoalPosition + UDim2.fromOffset(0, 14)
+        local FinalSize = MainFrame.Size
+        local FinalPosition = MainFrame.Position
 
-        MainFrameScale.Scale = math.max(Library.DPIScale - 0.05, 0.1)
-        MainFrame.Position = StartPosition
-        MainFrame.BackgroundTransparency = 1
-        if MainOutline then
-            MainOutline.Transparency = 1
-        end
-        if MainShadowOutline then
-            MainShadowOutline.Transparency = 1
-        end
+        local WindowScale = Library.DPIScale
+            * (Library.IsMobile and UI_CONFIG.MobileWindowScale or 1)
 
-        local EntranceInfo = TweenInfo.new(0.42, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+        local IntroWidth = math.min(
+            Library.IsMobile and UI_CONFIG.MobileIntroWidth or UI_CONFIG.IntroWidth,
+            FinalSize.X.Offset * 0.92
+        )
+        local IntroHeight = math.min(
+            Library.IsMobile and UI_CONFIG.MobileIntroHeight or UI_CONFIG.IntroHeight,
+            FinalSize.Y.Offset * 0.92
+        )
 
-        local ScaleTween = TweenService:Create(MainFrameScale, EntranceInfo, { Scale = Library.DPIScale })
-        local FadeTween = TweenService:Create(MainFrame, EntranceInfo, {
-            Position = GoalPosition,
-            BackgroundTransparency = 0,
-        })
+        local IntroSize = UDim2.fromOffset(IntroWidth, IntroHeight)
+        local IntroPosition = UDim2.new(0.5, -IntroWidth / 2, 0.5, -IntroHeight / 2)
 
-        table.insert(Library.ActiveEntranceTweens, ScaleTween)
-        table.insert(Library.ActiveEntranceTweens, FadeTween)
-        ScaleTween:Play()
-        FadeTween:Play()
-
-        if MainOutline then
-            local T = TweenService:Create(MainOutline, EntranceInfo, { Transparency = 0 })
-            table.insert(Library.ActiveEntranceTweens, T)
-            T:Play()
-        end
-        if MainShadowOutline then
-            local T = TweenService:Create(MainShadowOutline, EntranceInfo, { Transparency = 0 })
-            table.insert(Library.ActiveEntranceTweens, T)
-            T:Play()
+        local function Play(Target, Info, Properties)
+            local Tween = TweenService:Create(Target, Info, Properties)
+            table.insert(Library.ActiveEntranceTweens, Tween)
+            Tween:Play()
+            return Tween
         end
 
-        --// Sidebar slide-in
-        local TabsGoalPosition = Tabs.Position
-        Tabs.Position = TabsGoalPosition - UDim2.fromOffset(16, 0)
-        local TabsTween = TweenService:Create(Tabs, EntranceInfo, { Position = TabsGoalPosition })
-        table.insert(Library.ActiveEntranceTweens, TabsTween)
-        TabsTween:Play()
+        local function Await(Tween)
+            local State = Tween.PlaybackState
+            if State ~= Enum.PlaybackState.Completed and State ~= Enum.PlaybackState.Cancelled then
+                State = Tween.Completed:Wait()
+            end
+            return State == Enum.PlaybackState.Completed and not Library.Unloaded
+        end
 
-        --// Main content fade + move
-        local ContainerGoalPosition = Container.Position
-        Container.Position = ContainerGoalPosition + UDim2.fromOffset(0, 10)
-        local ContainerTween = TweenService:Create(Container, EntranceInfo, { Position = ContainerGoalPosition })
-        table.insert(Library.ActiveEntranceTweens, ContainerTween)
-        ContainerTween:Play()
+        --// Estado inicial (síncrono, antes do primeiro frame)
+        MainFrame.ClipsDescendants = true
+        MainFrame.Size = UDim2.fromOffset(0, 0)
+        MainFrame.Position = UDim2.fromScale(0.5, 0.5)
+        MainFrameScale.Scale = WindowScale * 0.8
 
-        -- Sequência: chrome da janela → botões das tabs (stagger) → elementos da tab ativa
-        -- (stagger), encadeado por eventos Completed em vez de delays fixos arbitrários.
-        FadeTween.Completed:Once(function()
+        MainOutline.Transparency = 1
+        MainShadowOutline.Transparency = 1
+
+        SplashOverlay.Visible = true
+        SplashOverlay.BackgroundTransparency = 0
+
+        for Property, Value in LogoHidden do
+            SplashLogo[Property] = Value
+        end
+
+        SplashRing.Size = UDim2.fromOffset(SplashLogoSize, SplashLogoSize)
+        SplashRingStroke.Transparency = 1
+
+        SplashTitle.TextTransparency = 1
+        SplashTitle.Position = SplashTitleHidden
+        SplashSubtitle.TextTransparency = 1
+
+        StatusToken += 1
+        LoadingStatus.Text = ""
+        LoadingStatus.TextTransparency = 1
+        LoadingPercent.TextTransparency = 1
+        LoadingTrack.Visible = false
+        LoadingTrack.BackgroundTransparency = 1
+        LoadingFill.BackgroundTransparency = 0
+        SetProgress(0)
+
+        task.spawn(function()
+            --// 1) Janela surge do meio da tela
+            local EmergeInfo = TweenInfo.new(
+                UI_CONFIG.IntroRevealDuration,
+                Enum.EasingStyle.Quint,
+                Enum.EasingDirection.Out
+            )
+            local OutlineInfo = TweenInfo.new(
+                UI_CONFIG.IntroRevealDuration * 0.7,
+                Enum.EasingStyle.Quad,
+                Enum.EasingDirection.Out
+            )
+
+            local EmergeTween = Play(MainFrame, EmergeInfo, {
+                Size = IntroSize,
+                Position = IntroPosition,
+            })
+            Play(MainFrameScale, EmergeInfo, { Scale = WindowScale })
+            Play(MainOutline, OutlineInfo, { Transparency = 0 })
+            Play(MainShadowOutline, OutlineInfo, { Transparency = 0 })
+
+            if not Await(EmergeTween) then
+                return
+            end
+            task.wait(0.2)
+
+            --// 2) Logo aparece (fade + zoom) e depois o título
+            local LogoTween = Play(
+                SplashLogo,
+                TweenInfo.new(UI_CONFIG.IntroLogoDuration, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+                LogoShown
+            )
+
+            task.wait(UI_CONFIG.IntroTitleDelay)
             if Library.Unloaded then
                 return
             end
 
-            local TabsDuration = Library:FlushPendingTabEntrances()
+            local TitleInfo = TweenInfo.new(
+                UI_CONFIG.IntroTitleDuration,
+                Enum.EasingStyle.Quint,
+                Enum.EasingDirection.Out
+            )
+            local TitleTween = Play(SplashTitle, TitleInfo, {
+                TextTransparency = 0,
+                Position = SplashTitleShown,
+            })
+            Play(SplashSubtitle, TitleInfo, { TextTransparency = 0.5 })
 
-            task.delay(math.max(TabsDuration - 0.1, 0), function()
-                if Library.Unloaded then
-                    return
+            if not Await(LogoTween) then
+                return
+            end
+            if not Await(TitleTween) then
+                return
+            end
+
+            --// Anel pulsante enquanto carrega
+            SplashRingStroke.Transparency = 0.45
+            local RingInfo = TweenInfo.new(1.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, -1)
+            local RingSizeTween = Play(SplashRing, RingInfo, {
+                Size = UDim2.fromOffset(SplashLogoSize * 1.6, SplashLogoSize * 1.6),
+            })
+            local RingFadeTween = Play(SplashRingStroke, RingInfo, { Transparency = 1 })
+
+            task.wait(0.25)
+            if Library.Unloaded then
+                return
+            end
+
+            --// 3) Barra de carregamento aparece
+            LoadingTrack.Visible = true
+
+            local ShowInfo = TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+            Play(LoadingTrack, ShowInfo, { BackgroundTransparency = 0.5 })
+            Play(LoadingStatus, ShowInfo, { TextTransparency = 0.15 })
+            Play(LoadingPercent, ShowInfo, { TextTransparency = 0 })
+            task.wait(0.3)
+
+            --// 4) Progresso por etapas
+            local TotalWeight = 0
+            for _, Stage in LoadingStages do
+                TotalWeight += Stage.Weight
+            end
+
+            local Reached = 0
+            for _, Stage in LoadingStages do
+                SetStatus(Stage.Text())
+
+                local Share = Stage.Weight / TotalWeight
+                local From = Reached
+                local To = Reached + Share * 100
+                local Duration = UI_CONFIG.IntroLoadingDuration * Share
+                local Elapsed = 0
+
+                while Elapsed < Duration do
+                    Elapsed += RunService.RenderStepped:Wait()
+                    if Library.Unloaded then
+                        return
+                    end
+
+                    local Alpha = TweenService:GetValue(
+                        math.min(Elapsed / Duration, 1),
+                        Enum.EasingStyle.Sine,
+                        Enum.EasingDirection.InOut
+                    )
+                    SetProgress(From + (To - From) * Alpha)
                 end
-                Library:FlushPendingEntrances()
-            end)
+
+                Reached = To
+                SetProgress(Reached)
+            end
+
+            task.wait(0.25)
+
+            --// 5) Barra desaparece
+            RingSizeTween:Cancel()
+            RingFadeTween:Cancel()
+            SplashRingStroke.Transparency = 1
+
+            local BarFadeInfo = TweenInfo.new(
+                UI_CONFIG.IntroLoadingFadeDuration,
+                Enum.EasingStyle.Quad,
+                Enum.EasingDirection.Out
+            )
+            local BarFade = Play(LoadingTrack, BarFadeInfo, { BackgroundTransparency = 1 })
+            Play(LoadingFill, BarFadeInfo, { BackgroundTransparency = 1 })
+            Play(LoadingStatus, BarFadeInfo, { TextTransparency = 1 })
+            Play(LoadingPercent, BarFadeInfo, { TextTransparency = 1 })
+
+            if not Await(BarFade) then
+                return
+            end
+            LoadingTrack.Visible = false
+
+            --// 6) Janela expande até o Size final
+            local ExpandTween = Play(
+                MainFrame,
+                TweenInfo.new(
+                    UI_CONFIG.IntroExpandDuration,
+                    Enum.EasingStyle.Quint,
+                    Enum.EasingDirection.Out
+                ),
+                {
+                    Size = FinalSize,
+                    Position = FinalPosition,
+                }
+            )
+
+            if not Await(ExpandTween) then
+                return
+            end
+            task.wait(0.15)
+
+            --// 7) Logo some e a interface aparece
+            local TabsGoal = Tabs.Position
+            local ContainerGoal = Container.Position
+            Tabs.Position = TabsGoal - UDim2.fromOffset(18, 0)
+            Container.Position = ContainerGoal + UDim2.fromOffset(0, 14)
+
+            --// Covers são criados AGORA (ainda escondidos pelo overlay) -> sem piscada
+            Library:FlushPendingTabEntrances(0.15)
+            Library:FlushPendingEntrances(0.3)
+
+            local FadeInfo = TweenInfo.new(
+                UI_CONFIG.IntroBrandFadeDuration,
+                Enum.EasingStyle.Quad,
+                Enum.EasingDirection.Out
+            )
+            local SlideInfo = TweenInfo.new(0.7, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+
+            local OverlayFade = Play(SplashOverlay, FadeInfo, { BackgroundTransparency = 1 })
+            Play(SplashLogo, FadeInfo, LogoExit)
+            Play(SplashTitle, FadeInfo, { TextTransparency = 1 })
+            Play(SplashSubtitle, FadeInfo, { TextTransparency = 1 })
+            Play(Tabs, SlideInfo, { Position = TabsGoal })
+            Play(Container, SlideInfo, { Position = ContainerGoal })
+
+            if not Await(OverlayFade) then
+                return
+            end
+
+            SplashOverlay.Visible = false
+            SplashOverlay.BackgroundTransparency = 0
+            MainFrame.ClipsDescendants = false
         end)
     end
 
@@ -8859,8 +9403,32 @@ function Library:CreateWindow(WindowInfo)
                         return
                     end
 
-                    TabboxHolder.Size = UDim2.new(1, 0, 0, (List.AbsoluteContentSize.Y / Library.DPIScale) + 49)
+                    local ContentHeight = List.AbsoluteContentSize.Y / Library.DPIScale
+                    TabboxHolder.Size = UDim2.new(1, 0, 0, math.ceil(ContentHeight) + 49)
                 end
+
+                --// Automatic top-level TabBox resize
+                local ResizeQueued = false
+
+                local function QueueResize()
+                    if ResizeQueued then
+                        return
+                    end
+
+                    ResizeQueued = true
+
+                    task.defer(function()
+                        ResizeQueued = false
+
+                        if Tabbox.ActiveTab == Tab and TabboxHolder.Parent then
+                            Tab:Resize()
+                        end
+                    end)
+                end
+
+                Library:GiveSignal(
+                    List:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(QueueResize)
+                )
 
                 function Tab:UpdateCorners()
                     -- No-op: corner covers no longer needed
