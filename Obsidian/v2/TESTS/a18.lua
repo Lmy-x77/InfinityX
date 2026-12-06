@@ -9370,33 +9370,45 @@ function Library:CreateWindow(WindowInfo)
                     Tabbox.ActiveTab = nil
                 end
 
+                -- Auto-show first tab
+                if not InnerTabbox.ActiveTab then
+                    Tab:Show()
+                end
+
                 function Tab:Resize()
-                    if Tabbox.ActiveTab ~= Tab then
+                    if InnerTabbox.ActiveTab ~= Tab then
                         return
                     end
 
-                    local ContentHeight = List.AbsoluteContentSize.Y
-                    local ScaledHeight = ContentHeight / Library.DPIScale
+                    local ContentHeight = (TabList.AbsoluteContentSize.Y / Library.DPIScale) + 11
 
-                    TabboxHolder.Size = UDim2.new(
-                        1,
-                        0,
-                        0,
-                        math.ceil(ScaledHeight) + 49
-                    )
+                    TabContainer.Size = UDim2.new(1, 0, 0, ContentHeight)
+                    TabboxWrapper.Size = UDim2.new(1, 0, 0, 37 + ContentHeight)
+
+                    Groupbox:Resize()
                 end
 
-                --// Automatic Content Resize
-                Library:GiveSignal(
-                    List:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-                        if Tabbox.ActiveTab == Tab then
-                            task.defer(function()
-                                if Tabbox.ActiveTab == Tab then
-                                    Tab:Resize()
-                                end
-                            end)
+                --// Automatic Tabbox Resize
+                local ResizeQueued = false
+
+                local function QueueResize()
+                    if ResizeQueued then
+                        return
+                    end
+
+                    ResizeQueued = true
+
+                    task.defer(function()
+                        ResizeQueued = false
+
+                        if InnerTabbox.ActiveTab == Tab and TabContainer.Parent then
+                            Tab:Resize()
                         end
                     end)
+                end
+
+                Library:GiveSignal(
+                    TabList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(QueueResize)
                 )
 
                 function Tab:UpdateCorners()
