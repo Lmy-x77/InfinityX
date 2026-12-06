@@ -236,21 +236,22 @@ local UI_CONFIG = {
     AnimTime = 0.18,
 
     --// Window Entrance
-    IntroStartSize = 48,
+    IntroWidth = 460,
+    IntroHeight = 320,
 
-    IntroWindowWidth = 320,
-    IntroWindowHeight = 220,
-
-    MobileIntroWindowWidth = 286,
-    MobileIntroWindowHeight = 204,
+    MobileIntroWidth = 360,
+    MobileIntroHeight = 250,
     MobileWindowScale = 0.90,
+    MobileSplashScale = 0.85,
 
-    IntroRevealDuration = 0.82,
-    IntroLogoDuration = 0.58,
-    IntroLoadingDuration = 1.90,
-    IntroLoadingFadeDuration = 0.30,
-    IntroExpandDuration = 1.05,
-    IntroBrandFadeDuration = 0.38,
+    IntroRevealDuration = 1.0,
+    IntroLogoDuration = 0.9,
+    IntroTitleDelay = 0.3,
+    IntroTitleDuration = 0.7,
+    IntroLoadingDuration = 3.4,
+    IntroLoadingFadeDuration = 0.5,
+    IntroExpandDuration = 1.3,
+    IntroBrandFadeDuration = 0.65,
 }
 
 local NavigationConfig = {
@@ -338,7 +339,7 @@ local Templates = {
         ScriptVersion = "",
         Footer = "No Footer",
         Position = UDim2.fromOffset(6, 6),
-        Size = UDim2.fromOffset(720, 600),
+        Size = UDim2.fromOffset(880, 620),
         IconSize = UDim2.fromOffset(30, 30),
         AutoShow = true,
         Center = true,
@@ -1741,12 +1742,12 @@ function Library:RunElementEntrance(Holder: GuiObject, MatchColor: Color3, Delay
     end)
 end
 
-function Library:FlushPendingEntrances()
+function Library:FlushPendingEntrances(BaseDelay: number?)
     local Queue = Library.PendingEntrances
     Library.PendingEntrances = {}
 
     for Index, Entry in ipairs(Queue) do
-        local Delay = math.min((Index - 1) * 0.025, 0.5)
+        local Delay = (BaseDelay or 0) + math.min((Index - 1) * 0.025, 0.5)
         Library:RunElementEntrance(Entry.Holder, Entry.Color, Delay)
     end
 end
@@ -1756,16 +1757,16 @@ function Library:RunTabEntrance(TabButtonInstance, Delay)
         return
     end
 
+    Library:RunElementEntrance(
+        TabButtonInstance,
+        Library:GetBetterColor(Library.Scheme.BackgroundColor, -1),
+        Delay
+    )
+
     task.delay(Delay, function()
         if Library.Unloaded or not TabButtonInstance.Parent then
             return
         end
-
-        Library:RunElementEntrance(
-            TabButtonInstance,
-            Library:GetBetterColor(Library.Scheme.BackgroundColor, -1),
-            0
-        )
 
         for _, Child in TabButtonInstance:GetChildren() do
             if Child:IsA("ImageLabel") then
@@ -1796,12 +1797,12 @@ function Library:PlayTabEntrance(TabButtonInstance)
     end
 end
 
-function Library:FlushPendingTabEntrances()
+function Library:FlushPendingTabEntrances(BaseDelay: number?)
     local Queue = Library.PendingTabEntrances
     Library.PendingTabEntrances = {}
 
     for Index, TabButtonInstance in ipairs(Queue) do
-        local Delay = math.min((Index - 1) * 0.045, 0.4)
+        local Delay = (BaseDelay or 0) + math.min((Index - 1) * 0.045, 0.4)
         Library:RunTabEntrance(TabButtonInstance, Delay)
     end
 
@@ -7292,9 +7293,9 @@ function Library:CreateWindow(WindowInfo)
                 Size = WindowInfo.IconSize,
                 Text = WindowInfo.Title:sub(1, 1),
                 TextSize = 16,
-                TextColor3 = "AccentColor",
                 Parent = TitleHolder,
             })
+            WindowIcon.TextColor3 = Library.Scheme.AccentColor
             Library.Registry[WindowIcon].TextColor3 = "AccentColor"
         end
 
@@ -7714,609 +7715,568 @@ function Library:CreateWindow(WindowInfo)
         })
     end
 
-    --// InfinityX Splash Screen
+    --// InfinityX Splash Screen \\--
     local SplashFont = Font.new(
         Font.fromEnum(WindowInfo.HubTitleFont or Enum.Font.Jura).Family,
         Enum.FontWeight.Medium
     )
 
+    local SplashLogoSize = 76
+    local SplashLogoCenter = UDim2.new(0.5, 0, 0, 46)
+    local SplashTitleShown = UDim2.new(0.5, 0, 0, 98)
+    local SplashTitleHidden = UDim2.new(0.5, 0, 0, 110)
+
+    local function SetAccentText(Label)
+        Label.TextColor3 = Library.Scheme.AccentColor
+        if Library.Registry[Label] then
+            Library.Registry[Label].TextColor3 = "AccentColor"
+        end
+    end
+
     local SplashOverlay = New("Frame", {
+        Active = true, --// bloqueia cliques na UI enquanto a intro roda
         BackgroundColor3 = function()
             return Library:GetBetterColor(Library.Scheme.BackgroundColor, -1)
         end,
-        BackgroundTransparency = 0,
         ClipsDescendants = true,
         Size = UDim2.fromScale(1, 1),
         Visible = false,
         ZIndex = 1000,
         Parent = MainFrame,
     })
+    table.insert(
+        Library.Corners,
+        New("UICorner", {
+            CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
+            Parent = SplashOverlay,
+        })
+    )
 
-    New("UICorner", {
-        CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
+    --// Conteúdo centralizado (escala junto no mobile)
+    local SplashContent = New("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundTransparency = 1,
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(300, 200),
+        ZIndex = 1001,
         Parent = SplashOverlay,
+    })
+    New("UIScale", {
+        Scale = Library.IsMobile and UI_CONFIG.MobileSplashScale or 1,
+        Parent = SplashContent,
+    })
+
+    --// Anel pulsante atrás da logo
+    local SplashRing = New("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundTransparency = 1,
+        Position = SplashLogoCenter,
+        Size = UDim2.fromOffset(SplashLogoSize, SplashLogoSize),
+        ZIndex = 1001,
+        Parent = SplashContent,
+    })
+    New("UICorner", {
+        CornerRadius = UDim.new(1, 0),
+        Parent = SplashRing,
+    })
+    local SplashRingStroke = New("UIStroke", {
+        Color = "AccentColor",
+        Thickness = 1.5,
+        Transparency = 1,
+        Parent = SplashRing,
     })
 
     --// Logo
+    local IsImageLogo = WindowIcon:IsA("ImageLabel")
     local SplashLogo
+    local LogoHidden, LogoShown, LogoExit
 
-    if WindowIcon:IsA("ImageLabel") then
+    if IsImageLogo then
+        LogoHidden = {
+            ImageTransparency = 1,
+            Size = UDim2.fromOffset(SplashLogoSize * 0.7, SplashLogoSize * 0.7),
+        }
+        LogoShown = {
+            ImageTransparency = 0,
+            Size = UDim2.fromOffset(SplashLogoSize, SplashLogoSize),
+        }
+        LogoExit = {
+            ImageTransparency = 1,
+            Size = UDim2.fromOffset(SplashLogoSize * 1.35, SplashLogoSize * 1.35),
+        }
+
         SplashLogo = New("ImageLabel", {
             AnchorPoint = Vector2.new(0.5, 0.5),
-            BackgroundTransparency = 1,
-
             Image = WindowIcon.Image,
             ImageColor3 = WindowIcon.ImageColor3,
             ImageRectOffset = WindowIcon.ImageRectOffset,
             ImageRectSize = WindowIcon.ImageRectSize,
-
             ImageTransparency = 1,
-
-            Position = UDim2.new(0.5, 0, 0.30, 0),
-            Size = UDim2.fromOffset(0, 0),
-
-            ZIndex = 1001,
-            Parent = SplashOverlay,
+            Position = SplashLogoCenter,
+            ScaleType = Enum.ScaleType.Fit,
+            Size = LogoHidden.Size,
+            ZIndex = 1002,
+            Parent = SplashContent,
         })
     else
+        LogoHidden = { TextTransparency = 1, TextSize = 30 }
+        LogoShown = { TextTransparency = 0, TextSize = 48 }
+        LogoExit = { TextTransparency = 1, TextSize = 64 }
+
         SplashLogo = New("TextLabel", {
             AnchorPoint = Vector2.new(0.5, 0.5),
             BackgroundTransparency = 1,
-
             FontFace = SplashFont,
+            Position = SplashLogoCenter,
+            Size = UDim2.fromOffset(SplashLogoSize, SplashLogoSize),
             Text = WindowIcon.Text,
-            TextColor3 = "AccentColor",
-            TextSize = 8,
+            TextSize = 30,
             TextTransparency = 1,
-
-            Position = UDim2.new(0.5, 0, 0.30, 0),
-            Size = UDim2.fromOffset(0, 0),
-
-            ZIndex = 1001,
-            Parent = SplashOverlay,
+            ZIndex = 1002,
+            Parent = SplashContent,
         })
+        SetAccentText(SplashLogo)
     end
 
-    --// Hub Name
+    --// Título + subtítulo (versão)
     local SplashTitle = New("TextLabel", {
-        AnchorPoint = Vector2.new(0.5, 0.5),
+        AnchorPoint = Vector2.new(0.5, 0),
         BackgroundTransparency = 1,
-
         FontFace = SplashFont,
-
-        Position = UDim2.new(0.5, 0, 0.53, 0),
-        Size = UDim2.new(1, -20, 0, 26),
-
+        Position = SplashTitleHidden,
+        Size = UDim2.new(1, 0, 0, 30),
         Text = WindowInfo.HubTitle or WindowInfo.Title,
-        TextSize = 18,
+        TextSize = 24,
         TextTransparency = 1,
         TextTruncate = Enum.TextTruncate.AtEnd,
-
         ZIndex = 1002,
-        Parent = SplashOverlay,
+        Parent = SplashContent,
     })
 
-    --// Loading Status
-    local LoadingCaption = New("TextLabel", {
-        AnchorPoint = Vector2.new(0, 0.5),
+    local SubtitleText = tostring(WindowInfo.ScriptVersion or "")
+    local SplashSubtitle = New("TextLabel", {
+        AnchorPoint = Vector2.new(0.5, 0),
         BackgroundTransparency = 1,
-
-        Position = UDim2.new(0.5, -95, 0.72, 0),
-        Size = UDim2.fromOffset(145, 16),
-
         FontFace = SplashFont,
-        Text = "LOADING INTERFACE",
-        TextSize = 9,
+        Position = UDim2.new(0.5, 0, 0, 130),
+        Size = UDim2.new(1, 0, 0, 16),
+        Text = SubtitleText,
+        TextSize = 13,
         TextTransparency = 1,
-        TextXAlignment = Enum.TextXAlignment.Left,
-
-        ZIndex = 1003,
-        Parent = SplashOverlay,
+        Visible = SubtitleText ~= "",
+        ZIndex = 1002,
+        Parent = SplashContent,
     })
 
-    --// Loading Percentage
-    local LoadingPercent = New("TextLabel", {
-        AnchorPoint = Vector2.new(1, 0.5),
+    --// Status + porcentagem
+    local LoadingStatus = New("TextLabel", {
         BackgroundTransparency = 1,
-
-        Position = UDim2.new(0.5, 95, 0.72, 0),
-        Size = UDim2.fromOffset(42, 16),
-
         FontFace = SplashFont,
-        Text = "00%",
-        TextSize = 10,
+        Position = UDim2.fromOffset(0, 160),
+        Size = UDim2.new(0.75, 0, 0, 16),
+        Text = "",
+        TextSize = 12,
+        TextTransparency = 1,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 1002,
+        Parent = SplashContent,
+    })
+
+    local LoadingPercent = New("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0),
+        BackgroundTransparency = 1,
+        FontFace = SplashFont,
+        Position = UDim2.new(1, 0, 0, 160),
+        Size = UDim2.new(0.25, 0, 0, 16),
+        Text = "0%",
+        TextSize = 12,
         TextTransparency = 1,
         TextXAlignment = Enum.TextXAlignment.Right,
-
-        ZIndex = 1003,
-        Parent = SplashOverlay,
+        ZIndex = 1002,
+        Parent = SplashContent,
     })
+    SetAccentText(LoadingPercent)
 
-    --// Loading Track
+    --// Barra
     local LoadingTrack = New("Frame", {
-        AnchorPoint = Vector2.new(0.5, 0.5),
-
-        BackgroundColor3 = "MainColor",
+        BackgroundColor3 = "OutlineColor",
         BackgroundTransparency = 1,
-
-        Position = UDim2.new(0.5, 0, 0.84, 0),
-        Size = UDim2.fromOffset(190, 5),
-
+        Position = UDim2.fromOffset(0, 182),
+        Size = UDim2.new(1, 0, 0, 6),
         Visible = false,
-        ZIndex = 1003,
-        Parent = SplashOverlay,
+        ZIndex = 1002,
+        Parent = SplashContent,
     })
-
     New("UICorner", {
         CornerRadius = UDim.new(1, 0),
         Parent = LoadingTrack,
     })
 
-    --// Loading Fill
     local LoadingFill = New("Frame", {
-        BackgroundColor3 = "AccentColor",
-
-        Position = UDim2.fromScale(0, 0),
+        BackgroundColor3 = "WhiteColor",
         Size = UDim2.fromScale(0, 1),
-
-        ZIndex = 1004,
+        ZIndex = 1003,
         Parent = LoadingTrack,
     })
-
     New("UICorner", {
         CornerRadius = UDim.new(1, 0),
         Parent = LoadingFill,
     })
+    New("UIGradient", {
+        Color = ColorSequence.new(
+            Library.Scheme.AccentColor,
+            Library:GetLighterColor(Library.Scheme.AccentColor)
+        ),
+        Parent = LoadingFill,
+    })
 
-    --// Progress Value
-    local LoadingProgress = Instance.new("NumberValue")
-    LoadingProgress.Value = 0
+    --// Etapas da barra (com informações reais da sua UI)
+    local LoadingStages = {
+        {
+            Weight = 12,
+            Text = function()
+                return "Initializing core"
+            end,
+        },
+        {
+            Weight = 16,
+            Text = function()
+                return FetchIcons and "Loading icon pack" or "Using fallback icons"
+            end,
+        },
+        {
+            Weight = 24,
+            Text = function()
+                local Amount = GetTableSize(Library.Tabs)
+                if Amount <= 0 then
+                    return "Building tabs"
+                end
+                return string.format("Building %d %s", Amount, Amount == 1 and "tab" or "tabs")
+            end,
+        },
+        {
+            Weight = 24,
+            Text = function()
+                local Amount = GetTableSize(Toggles)
+                    + GetTableSize(Options)
+                    + GetTableSize(Buttons)
+                    + GetTableSize(Labels)
+                if Amount <= 0 then
+                    return "Preparing components"
+                end
+                return string.format("Preparing %d components", Amount)
+            end,
+        },
+        {
+            Weight = 12,
+            Text = function()
+                return "Applying theme"
+            end,
+        },
+        {
+            Weight = 12,
+            Text = function()
+                return "Welcome, " .. LocalPlayer.DisplayName
+            end,
+        },
+    }
 
-    Library:GiveSignal(LoadingProgress.Changed:Connect(function(Value)
-        LoadingPercent.Text = string.format(
-            "%02d%%",
-            math.floor(Value + 0.5)
+    local StatusToken = 0
+
+    local function SetStatus(Text)
+        Text = string.upper(Text)
+        StatusToken += 1
+        local Token = StatusToken
+
+        if LoadingStatus.Text == "" then
+            LoadingStatus.Text = Text
+            return
+        end
+
+        local FadeOut = TweenService:Create(
+            LoadingStatus,
+            TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+            { TextTransparency = 1 }
         )
-    end))
+        FadeOut.Completed:Once(function()
+            if Token ~= StatusToken or Library.Unloaded then
+                return
+            end
 
+            LoadingStatus.Text = Text
+            TweenService:Create(
+                LoadingStatus,
+                TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                { TextTransparency = 0.15 }
+            ):Play()
+        end)
+        FadeOut:Play()
+    end
+
+    local function SetProgress(Value)
+        LoadingFill.Size = UDim2.fromScale(math.clamp(Value / 100, 0, 1), 1)
+        LoadingPercent.Text = string.format("%d%%", math.floor(Value + 0.5))
+    end
 
     local function PlayWindowEntrance()
-        --// Cancel previous entrance tweens
+        --// Cancela tweens de uma entrada anterior
         for _, Tween in Library.ActiveEntranceTweens do
             if Tween and Tween.PlaybackState == Enum.PlaybackState.Playing then
                 Tween:Cancel()
             end
         end
-
         table.clear(Library.ActiveEntranceTweens)
 
-        --// Final Window Properties
         local FinalSize = MainFrame.Size
         local FinalPosition = MainFrame.Position
 
-        local WindowScale = Library.DPIScale *
-            (Library.IsMobile and UI_CONFIG.MobileWindowScale or 1)
+        local WindowScale = Library.DPIScale
+            * (Library.IsMobile and UI_CONFIG.MobileWindowScale or 1)
 
-        --// Responsive Intro Size
         local IntroWidth = math.min(
-            Library.IsMobile
-                and UI_CONFIG.MobileIntroWindowWidth
-                or UI_CONFIG.IntroWindowWidth,
-            FinalSize.X.Offset * 0.88
+            Library.IsMobile and UI_CONFIG.MobileIntroWidth or UI_CONFIG.IntroWidth,
+            FinalSize.X.Offset * 0.92
         )
-
         local IntroHeight = math.min(
-            Library.IsMobile
-                and UI_CONFIG.MobileIntroWindowHeight
-                or UI_CONFIG.IntroWindowHeight,
-            FinalSize.Y.Offset * 0.88
+            Library.IsMobile and UI_CONFIG.MobileIntroHeight or UI_CONFIG.IntroHeight,
+            FinalSize.Y.Offset * 0.92
         )
 
         local IntroSize = UDim2.fromOffset(IntroWidth, IntroHeight)
+        local IntroPosition = UDim2.new(0.5, -IntroWidth / 2, 0.5, -IntroHeight / 2)
 
-        local CenterPosition = UDim2.new(
-            0.5, -UI_CONFIG.IntroStartSize / 2,
-            0.5, -UI_CONFIG.IntroStartSize / 2
-        )
-
-        local IntroPosition = UDim2.new(
-            0.5, -IntroWidth / 2,
-            0.5, -IntroHeight / 2
-        )
-
-        --// Tween Manager
-        local function PlayTrackedTween(Target, Info, Properties)
+        local function Play(Target, Info, Properties)
             local Tween = TweenService:Create(Target, Info, Properties)
-
             table.insert(Library.ActiveEntranceTweens, Tween)
             Tween:Play()
-
             return Tween
         end
 
-        --// Initial Window State
+        local function Await(Tween)
+            local State = Tween.PlaybackState
+            if State ~= Enum.PlaybackState.Completed and State ~= Enum.PlaybackState.Cancelled then
+                State = Tween.Completed:Wait()
+            end
+            return State == Enum.PlaybackState.Completed and not Library.Unloaded
+        end
+
+        --// Estado inicial (síncrono, antes do primeiro frame)
         MainFrame.ClipsDescendants = true
-        MainFrame.Size = UDim2.fromOffset(
-            UI_CONFIG.IntroStartSize,
-            UI_CONFIG.IntroStartSize
-        )
+        MainFrame.Size = UDim2.fromOffset(0, 0)
+        MainFrame.Position = UDim2.fromScale(0.5, 0.5)
+        MainFrameScale.Scale = WindowScale * 0.8
 
-        MainFrame.Position = CenterPosition
-        MainFrame.BackgroundTransparency = 1
+        MainOutline.Transparency = 1
+        MainShadowOutline.Transparency = 1
 
-        MainFrameScale.Scale = WindowScale * 0.62
-
-        if MainOutline then
-            MainOutline.Transparency = 1
-        end
-
-        if MainShadowOutline then
-            MainShadowOutline.Transparency = 1
-        end
-
-        --// Reset Splash
         SplashOverlay.Visible = true
         SplashOverlay.BackgroundTransparency = 0
 
-        SplashLogo.Size = UDim2.fromOffset(0, 0)
-        SplashTitle.TextTransparency = 1
-
-        if SplashLogo:IsA("ImageLabel") then
-            SplashLogo.ImageTransparency = 1
-        else
-            SplashLogo.TextTransparency = 1
-            SplashLogo.TextSize = 8
+        for Property, Value in LogoHidden do
+            SplashLogo[Property] = Value
         end
 
-        --// Reset Loading
-        LoadingProgress.Value = 0
+        SplashRing.Size = UDim2.fromOffset(SplashLogoSize, SplashLogoSize)
+        SplashRingStroke.Transparency = 1
 
-        LoadingCaption.TextTransparency = 1
+        SplashTitle.TextTransparency = 1
+        SplashTitle.Position = SplashTitleHidden
+        SplashSubtitle.TextTransparency = 1
+
+        StatusToken += 1
+        LoadingStatus.Text = ""
+        LoadingStatus.TextTransparency = 1
         LoadingPercent.TextTransparency = 1
-
         LoadingTrack.Visible = false
         LoadingTrack.BackgroundTransparency = 1
-
-        LoadingFill.Size = UDim2.fromScale(0, 1)
         LoadingFill.BackgroundTransparency = 0
+        SetProgress(0)
 
-        --==================================================
-        -- STAGE 1: Window Emergence
-        --==================================================
-
-        local RevealInfo = TweenInfo.new(
-            UI_CONFIG.IntroRevealDuration,
-            Enum.EasingStyle.Back,
-            Enum.EasingDirection.Out
-        )
-
-        local RevealTween = PlayTrackedTween(
-            MainFrame,
-            RevealInfo,
-            {
-                Size = IntroSize,
-                Position = IntroPosition,
-                BackgroundTransparency = 0,
-            }
-        )
-
-        PlayTrackedTween(
-            MainFrameScale,
-            RevealInfo,
-            {
-                Scale = WindowScale,
-            }
-        )
-
-        if MainOutline then
-            PlayTrackedTween(MainOutline, RevealInfo, {
-                Transparency = 0,
-            })
-        end
-
-        if MainShadowOutline then
-            PlayTrackedTween(MainShadowOutline, RevealInfo, {
-                Transparency = 0,
-            })
-        end
-
-        --==================================================
-        -- STAGE 2: Logo Appearance
-        --==================================================
-
-        RevealTween.Completed:Once(function(State)
-            if Library.Unloaded or State ~= Enum.PlaybackState.Completed then
-                return
-            end
-
-            local LogoInfo = TweenInfo.new(
-                UI_CONFIG.IntroLogoDuration,
+        task.spawn(function()
+            --// 1) Janela surge do meio da tela
+            local EmergeInfo = TweenInfo.new(
+                UI_CONFIG.IntroRevealDuration,
                 Enum.EasingStyle.Quint,
                 Enum.EasingDirection.Out
             )
-
-            local LogoProperties = {
-                Size = UDim2.fromOffset(58, 58),
-            }
-
-            if SplashLogo:IsA("ImageLabel") then
-                LogoProperties.ImageTransparency = 0
-            else
-                LogoProperties.TextTransparency = 0
-                LogoProperties.TextSize = 36
-            end
-
-            local LogoTween = PlayTrackedTween(
-                SplashLogo,
-                LogoInfo,
-                LogoProperties
+            local OutlineInfo = TweenInfo.new(
+                UI_CONFIG.IntroRevealDuration * 0.7,
+                Enum.EasingStyle.Quad,
+                Enum.EasingDirection.Out
             )
 
-            --==================================================
-            -- STAGE 3: Hub Title
-            --==================================================
+            local EmergeTween = Play(MainFrame, EmergeInfo, {
+                Size = IntroSize,
+                Position = IntroPosition,
+            })
+            Play(MainFrameScale, EmergeInfo, { Scale = WindowScale })
+            Play(MainOutline, OutlineInfo, { Transparency = 0 })
+            Play(MainShadowOutline, OutlineInfo, { Transparency = 0 })
 
-            LogoTween.Completed:Once(function(State)
-                if Library.Unloaded or State ~= Enum.PlaybackState.Completed then
-                    return
-                end
+            if not Await(EmergeTween) then
+                return
+            end
+            task.wait(0.2)
 
-                local TitleTween = PlayTrackedTween(
-                    SplashTitle,
-                    TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-                    {
-                        TextTransparency = 0,
-                    }
-                )
+            --// 2) Logo aparece (fade + zoom) e depois o título
+            local LogoTween = Play(
+                SplashLogo,
+                TweenInfo.new(UI_CONFIG.IntroLogoDuration, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+                LogoShown
+            )
 
-                --==================================================
-                -- STAGE 4: Loading Bar
-                --==================================================
+            task.wait(UI_CONFIG.IntroTitleDelay)
+            if Library.Unloaded then
+                return
+            end
 
-                TitleTween.Completed:Once(function(State)
-                    if Library.Unloaded or State ~= Enum.PlaybackState.Completed then
+            local TitleInfo = TweenInfo.new(
+                UI_CONFIG.IntroTitleDuration,
+                Enum.EasingStyle.Quint,
+                Enum.EasingDirection.Out
+            )
+            local TitleTween = Play(SplashTitle, TitleInfo, {
+                TextTransparency = 0,
+                Position = SplashTitleShown,
+            })
+            Play(SplashSubtitle, TitleInfo, { TextTransparency = 0.5 })
+
+            if not Await(LogoTween) then
+                return
+            end
+            if not Await(TitleTween) then
+                return
+            end
+
+            --// Anel pulsante enquanto carrega
+            SplashRingStroke.Transparency = 0.45
+            local RingInfo = TweenInfo.new(1.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, -1)
+            local RingSizeTween = Play(SplashRing, RingInfo, {
+                Size = UDim2.fromOffset(SplashLogoSize * 1.6, SplashLogoSize * 1.6),
+            })
+            local RingFadeTween = Play(SplashRingStroke, RingInfo, { Transparency = 1 })
+
+            task.wait(0.25)
+            if Library.Unloaded then
+                return
+            end
+
+            --// 3) Barra de carregamento aparece
+            LoadingTrack.Visible = true
+
+            local ShowInfo = TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+            Play(LoadingTrack, ShowInfo, { BackgroundTransparency = 0.5 })
+            Play(LoadingStatus, ShowInfo, { TextTransparency = 0.15 })
+            Play(LoadingPercent, ShowInfo, { TextTransparency = 0 })
+            task.wait(0.3)
+
+            --// 4) Progresso por etapas
+            local TotalWeight = 0
+            for _, Stage in LoadingStages do
+                TotalWeight += Stage.Weight
+            end
+
+            local Reached = 0
+            for _, Stage in LoadingStages do
+                SetStatus(Stage.Text())
+
+                local Share = Stage.Weight / TotalWeight
+                local From = Reached
+                local To = Reached + Share * 100
+                local Duration = UI_CONFIG.IntroLoadingDuration * Share
+                local Elapsed = 0
+
+                while Elapsed < Duration do
+                    Elapsed += RunService.RenderStepped:Wait()
+                    if Library.Unloaded then
                         return
                     end
 
-                    LoadingTrack.Visible = true
-
-                    local LoadingShowInfo = TweenInfo.new(
-                        0.24,
-                        Enum.EasingStyle.Quad,
-                        Enum.EasingDirection.Out
+                    local Alpha = TweenService:GetValue(
+                        math.min(Elapsed / Duration, 1),
+                        Enum.EasingStyle.Sine,
+                        Enum.EasingDirection.InOut
                     )
+                    SetProgress(From + (To - From) * Alpha)
+                end
 
-                    PlayTrackedTween(
-                        LoadingCaption,
-                        LoadingShowInfo,
-                        { TextTransparency = 0 }
-                    )
+                Reached = To
+                SetProgress(Reached)
+            end
 
-                    PlayTrackedTween(
-                        LoadingPercent,
-                        LoadingShowInfo,
-                        { TextTransparency = 0 }
-                    )
+            task.wait(0.25)
 
-                    PlayTrackedTween(
-                        LoadingTrack,
-                        LoadingShowInfo,
-                        { BackgroundTransparency = 0.35 }
-                    )
+            --// 5) Barra desaparece
+            RingSizeTween:Cancel()
+            RingFadeTween:Cancel()
+            SplashRingStroke.Transparency = 1
 
-                    --// Actual visual progress
-                    local LoadingInfo = TweenInfo.new(
-                        UI_CONFIG.IntroLoadingDuration,
-                        Enum.EasingStyle.Linear,
-                        Enum.EasingDirection.Out
-                    )
+            local BarFadeInfo = TweenInfo.new(
+                UI_CONFIG.IntroLoadingFadeDuration,
+                Enum.EasingStyle.Quad,
+                Enum.EasingDirection.Out
+            )
+            local BarFade = Play(LoadingTrack, BarFadeInfo, { BackgroundTransparency = 1 })
+            Play(LoadingFill, BarFadeInfo, { BackgroundTransparency = 1 })
+            Play(LoadingStatus, BarFadeInfo, { TextTransparency = 1 })
+            Play(LoadingPercent, BarFadeInfo, { TextTransparency = 1 })
 
-                    PlayTrackedTween(
-                        LoadingFill,
-                        LoadingInfo,
-                        {
-                            Size = UDim2.fromScale(1, 1),
-                        }
-                    )
+            if not Await(BarFade) then
+                return
+            end
+            LoadingTrack.Visible = false
 
-                    local ProgressTween = PlayTrackedTween(
-                        LoadingProgress,
-                        LoadingInfo,
-                        {
-                            Value = 100,
-                        }
-                    )
+            --// 6) Janela expande até o Size final
+            local ExpandTween = Play(
+                MainFrame,
+                TweenInfo.new(
+                    UI_CONFIG.IntroExpandDuration,
+                    Enum.EasingStyle.Quint,
+                    Enum.EasingDirection.Out
+                ),
+                {
+                    Size = FinalSize,
+                    Position = FinalPosition,
+                }
+            )
 
-                    --==================================================
-                    -- STAGE 5: Loading Bar Disappearance
-                    --==================================================
+            if not Await(ExpandTween) then
+                return
+            end
+            task.wait(0.15)
 
-                    ProgressTween.Completed:Once(function(State)
-                        if Library.Unloaded or State ~= Enum.PlaybackState.Completed then
-                            return
-                        end
+            --// 7) Logo some e a interface aparece
+            local TabsGoal = Tabs.Position
+            local ContainerGoal = Container.Position
+            Tabs.Position = TabsGoal - UDim2.fromOffset(18, 0)
+            Container.Position = ContainerGoal + UDim2.fromOffset(0, 14)
 
-                        local LoadingFadeInfo = TweenInfo.new(
-                            UI_CONFIG.IntroLoadingFadeDuration,
-                            Enum.EasingStyle.Quad,
-                            Enum.EasingDirection.Out
-                        )
+            --// Covers são criados AGORA (ainda escondidos pelo overlay) -> sem piscada
+            Library:FlushPendingTabEntrances(0.15)
+            Library:FlushPendingEntrances(0.3)
 
-                        local BarFadeTween = PlayTrackedTween(
-                            LoadingTrack,
-                            LoadingFadeInfo,
-                            {
-                                BackgroundTransparency = 1,
-                            }
-                        )
+            local FadeInfo = TweenInfo.new(
+                UI_CONFIG.IntroBrandFadeDuration,
+                Enum.EasingStyle.Quad,
+                Enum.EasingDirection.Out
+            )
+            local SlideInfo = TweenInfo.new(0.7, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
-                        PlayTrackedTween(
-                            LoadingFill,
-                            LoadingFadeInfo,
-                            {
-                                BackgroundTransparency = 1,
-                            }
-                        )
+            local OverlayFade = Play(SplashOverlay, FadeInfo, { BackgroundTransparency = 1 })
+            Play(SplashLogo, FadeInfo, LogoExit)
+            Play(SplashTitle, FadeInfo, { TextTransparency = 1 })
+            Play(SplashSubtitle, FadeInfo, { TextTransparency = 1 })
+            Play(Tabs, SlideInfo, { Position = TabsGoal })
+            Play(Container, SlideInfo, { Position = ContainerGoal })
 
-                        PlayTrackedTween(
-                            LoadingCaption,
-                            LoadingFadeInfo,
-                            {
-                                TextTransparency = 1,
-                            }
-                        )
+            if not Await(OverlayFade) then
+                return
+            end
 
-                        PlayTrackedTween(
-                            LoadingPercent,
-                            LoadingFadeInfo,
-                            {
-                                TextTransparency = 1,
-                            }
-                        )
-
-                        --==================================================
-                        -- STAGE 6: Window Expansion
-                        --==================================================
-
-                        BarFadeTween.Completed:Once(function(State)
-                            if Library.Unloaded or State ~= Enum.PlaybackState.Completed then
-                                return
-                            end
-
-                            LoadingTrack.Visible = false
-
-                            local ExpandTween = PlayTrackedTween(
-                                MainFrame,
-                                TweenInfo.new(
-                                    UI_CONFIG.IntroExpandDuration,
-                                    Enum.EasingStyle.Quint,
-                                    Enum.EasingDirection.Out
-                                ),
-                                {
-                                    Size = FinalSize,
-                                    Position = FinalPosition,
-                                }
-                            )
-
-                            --==================================================
-                            -- STAGE 7: Brand Disappearance
-                            --==================================================
-
-                            ExpandTween.Completed:Once(function(State)
-                                if Library.Unloaded or State ~= Enum.PlaybackState.Completed then
-                                    return
-                                end
-
-                                local BrandFadeInfo = TweenInfo.new(
-                                    UI_CONFIG.IntroBrandFadeDuration,
-                                    Enum.EasingStyle.Quad,
-                                    Enum.EasingDirection.Out
-                                )
-
-                                local OverlayFade = PlayTrackedTween(
-                                    SplashOverlay,
-                                    BrandFadeInfo,
-                                    {
-                                        BackgroundTransparency = 1,
-                                    }
-                                )
-
-                                local LogoFadeProperties = {}
-
-                                if SplashLogo:IsA("ImageLabel") then
-                                    LogoFadeProperties.ImageTransparency = 1
-                                else
-                                    LogoFadeProperties.TextTransparency = 1
-                                end
-
-                                PlayTrackedTween(
-                                    SplashLogo,
-                                    BrandFadeInfo,
-                                    LogoFadeProperties
-                                )
-
-                                PlayTrackedTween(
-                                    SplashTitle,
-                                    BrandFadeInfo,
-                                    {
-                                        TextTransparency = 1,
-                                    }
-                                )
-
-                                --==================================================
-                                -- STAGE 8: Reveal Library
-                                --==================================================
-
-                                OverlayFade.Completed:Once(function(State)
-                                    if Library.Unloaded or State ~= Enum.PlaybackState.Completed then
-                                        return
-                                    end
-
-                                    SplashOverlay.Visible = false
-                                    SplashOverlay.BackgroundTransparency = 0
-
-                                    MainFrame.ClipsDescendants = false
-
-                                    --// Sidebar Entrance
-                                    local TabsGoalPosition = Tabs.Position
-
-                                    Tabs.Position = TabsGoalPosition -
-                                        UDim2.fromOffset(18, 0)
-
-                                    local ContentInfo = TweenInfo.new(
-                                        0.42,
-                                        Enum.EasingStyle.Quint,
-                                        Enum.EasingDirection.Out
-                                    )
-
-                                    local TabsTween = PlayTrackedTween(
-                                        Tabs,
-                                        ContentInfo,
-                                        {
-                                            Position = TabsGoalPosition,
-                                        }
-                                    )
-
-                                    --// Main Content Entrance
-                                    local ContainerGoalPosition = Container.Position
-
-                                    Container.Position = ContainerGoalPosition +
-                                        UDim2.fromOffset(0, 14)
-
-                                    PlayTrackedTween(
-                                        Container,
-                                        ContentInfo,
-                                        {
-                                            Position = ContainerGoalPosition,
-                                        }
-                                    )
-
-                                    --// Reveal Tabs
-                                    TabsTween.Completed:Once(function(State)
-                                        if Library.Unloaded or State ~= Enum.PlaybackState.Completed then
-                                            return
-                                        end
-
-                                        local TabsDuration =
-                                            Library:FlushPendingTabEntrances()
-
-                                        task.delay(
-                                            math.max(TabsDuration - 0.1, 0),
-                                            function()
-                                                if Library.Unloaded then
-                                                    return
-                                                end
-
-                                                Library:FlushPendingEntrances()
-                                            end
-                                        )
-                                    end)
-                                end)
-                            end)
-                        end)
-                    end)
-                end)
-            end)
+            SplashOverlay.Visible = false
+            SplashOverlay.BackgroundTransparency = 0
+            MainFrame.ClipsDescendants = false
         end)
     end
 
