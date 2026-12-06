@@ -9375,8 +9375,29 @@ function Library:CreateWindow(WindowInfo)
                         return
                     end
 
-                    TabboxHolder.Size = UDim2.new(1, 0, 0, (List.AbsoluteContentSize.Y / Library.DPIScale) + 49)
+                    local ContentHeight = List.AbsoluteContentSize.Y
+                    local ScaledHeight = ContentHeight / Library.DPIScale
+
+                    TabboxHolder.Size = UDim2.new(
+                        1,
+                        0,
+                        0,
+                        math.ceil(ScaledHeight) + 49
+                    )
                 end
+
+                --// Automatic Content Resize
+                Library:GiveSignal(
+                    List:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+                        if Tabbox.ActiveTab == Tab then
+                            task.defer(function()
+                                if Tabbox.ActiveTab == Tab then
+                                    Tab:Resize()
+                                end
+                            end)
+                        end
+                    end)
+                )
 
                 function Tab:UpdateCorners()
                     -- No-op: corner covers no longer needed
