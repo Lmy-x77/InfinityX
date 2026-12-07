@@ -9576,239 +9576,210 @@ SplashOverlay.Visible = false
             return Tab:AddGroupbox({ Side = "Full", Name = Name, IconName = IconName })
         end
 
-        function Tab:AddTabbox(Info)
-            local BoxHolder = New("Frame", {
-                AutomaticSize = Enum.AutomaticSize.Y,
-                BackgroundTransparency = 1,
-                Size = UDim2.fromScale(1, 0),
-                Parent = Info.Side == 1 and TabLeft or TabRight,
-            })
-            New("UIListLayout", {
-                Padding = UDim.new(0, 6),
-                Parent = BoxHolder,
-            })
-            New("UIPadding", {
-                PaddingBottom = UDim.new(0, 4),
-                PaddingTop = UDim.new(0, 4),
-                Parent = BoxHolder,
-            })
+        function Tab:AddTabbox(Config)
+            Config = Config or {}
+            Config.Side = Config.Side or 1
 
-            local TabboxHolder
-            local TabboxButtons
-
-            do
-                TabboxHolder = New("Frame", {
-                    BackgroundColor3 = function()
-                        return Library:GetBetterColor(Library.Scheme.BackgroundColor, 2)
-                    end,
-                    Size = UDim2.fromScale(1, 0),
-                    Parent = BoxHolder,
-                })
-                table.insert(
-                    Library.Corners,
-                    New("UICorner", {
-                        CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
-                        Parent = TabboxHolder,
-                    })
-                )
-                Library:AddOutline(TabboxHolder)
-
-                TabboxButtons = New("Frame", {
-                    BackgroundTransparency = 1,
-                    Size = UDim2.new(1, 0, 0, 34),
-                    Parent = TabboxHolder,
-                })
-                New("UIListLayout", {
-                    FillDirection = Enum.FillDirection.Horizontal,
-                    HorizontalFlex = Enum.UIFlexAlignment.Fill,
-                    Parent = TabboxButtons,
-                })
-            end
-
-            local TotalButtons, TotalTabs = 0, 1
+            local Side = (Config.Side == 1) and SideLeft or SideRight
             local Tabbox = {
+                Tabs = {},
                 ActiveTab = nil,
-
-                BoxHolder = BoxHolder,
-                Holder = TabboxHolder,
-                Tabs = {}
+                Type = "Tabbox",
+                Side = Config.Side,
             }
 
-            function Tabbox:ForceResize()
-                if Tabbox.ActiveTab then
-                    Tabbox.ActiveTab:Resize()
+            local TabboxHolder = Library:Create("Frame", {
+                Name = "TabboxHolder",
+                Parent = Side,
+                BackgroundColor3 = Library.Scheme.BackgroundColor,
+                BorderColor3 = Library.Scheme.OutlineColor,
+                BorderMode = Enum.BorderMode.Inset,
+                Size = UDim2.new(1, 0, 0, 120),
+                ZIndex = 2,
+            })
+
+            Library:Create("UICorner", {
+                Parent = TabboxHolder,
+                CornerRadius = UDim.new(0, 4),
+            })
+
+            Library:Create("UIStroke", {
+                Parent = TabboxHolder,
+                Color = Library.Scheme.OutlineColor,
+                Thickness = 1,
+            })
+
+            local TabButtons = Library:Create("Frame", {
+                Name = "TabButtons",
+                Parent = TabboxHolder,
+                BackgroundColor3 = Library.Scheme.TabBackgroundColor,
+                BackgroundTransparency = 0,
+                BorderSizePixel = 0,
+                Size = UDim2.new(1, 0, 0, 28),
+                ZIndex = 3,
+            })
+
+            Library:Create("UICorner", {
+                Parent = TabButtons,
+                CornerRadius = UDim.new(0, 4),
+            })
+
+            local ButtonLayout = Library:Create("UIListLayout", {
+                Parent = TabButtons,
+                FillDirection = Enum.FillDirection.Horizontal,
+                SortOrder = Enum.SortOrder.LayoutOrder,
+                Padding = UDim.new(0, 0),
+            })
+
+            local Divider = Library:Create("Frame", {
+                Name = "Divider",
+                Parent = TabboxHolder,
+                BackgroundColor3 = Library.Scheme.OutlineColor,
+                BorderSizePixel = 0,
+                Position = UDim2.new(0, 0, 0, 28),
+                Size = UDim2.new(1, 0, 0, 1),
+                ZIndex = 3,
+            })
+
+            local ContentHolder = Library:Create("Frame", {
+                Name = "ContentHolder",
+                Parent = TabboxHolder,
+                BackgroundTransparency = 1,
+                Position = UDim2.new(0, 8, 0, 35),
+                Size = UDim2.new(1, -16, 1, -43),
+                ZIndex = 2,
+            })
+
+            local TabTweenInfo = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+            local function UpdateButtonWidths()
+                local Count = #Tabbox.Tabs
+                if Count == 0 then
+                    return
                 end
-                if Tab and Tab.RefreshSides then
-                    Tab:RefreshSides()
+
+                local WidthScale = 1 / Count
+                for _, T in ipairs(Tabbox.Tabs) do
+                    if T.Button then
+                        T.Button.Size = UDim2.new(WidthScale, 0, 1, 0)
+                    end
                 end
             end
 
-            function Tabbox:UpdateCorners()
-                for _, Tab in Tabbox.Tabs do
-                    Tab:UpdateCorners()
-                end
-            end
+            function Tabbox:AddTab(TabConfig)
+                TabConfig = TabConfig or {}
+                local Title = TabConfig.Title or TabConfig.Name or "Tab"
+                local Icon = TabConfig.Icon
 
-            function Tabbox:AddTab(Name, IconName)
-                local TabIndex = TotalTabs
+                local TabObj = {
+                    Title = Title,
+                    Icon = Icon,
+                    Tabbox = Tabbox,
+                    Items = {},
+                }
 
-                TotalButtons = TotalButtons + 1
-                TotalTabs = TotalTabs + 1
-
-                local BoxIcon = Library:GetCustomIcon(IconName)
-
-                local Button = New("TextButton", {
+                local Button = Library:Create("TextButton", {
+                    Name = Title .. "TabButton",
+                    Parent = TabButtons,
+                    BackgroundColor3 = Library.Scheme.TabBackgroundColor,
                     BackgroundTransparency = 1,
-                    Size = UDim2.fromOffset(0, 34),
+                    BorderSizePixel = 0,
+                    Size = UDim2.new(1, 0, 1, 0),
                     Text = "",
-                    Parent = TabboxButtons,
+                    AutoButtonColor = false,
+                    ZIndex = 4,
+                })
+                TabObj.Button = Button
+
+                local ButtonInner = Library:Create("Frame", {
+                    Name = "Inner",
+                    Parent = Button,
+                    BackgroundTransparency = 1,
+                    Size = UDim2.new(1, 0, 1, 0),
+                    ZIndex = 4,
                 })
 
-                local ButtonContent = New("Frame", {
-                    AnchorPoint = Vector2.new(0.5, 0.5),
-                    AutomaticSize = Enum.AutomaticSize.X,
-                    BackgroundTransparency = 1,
-                    Position = UDim2.fromScale(0.5, 0.5),
-                    Size = UDim2.fromOffset(0, 16),
-                    Parent = Button,
-                })
-                New("UIListLayout", {
+                local InnerLayout = Library:Create("UIListLayout", {
+                    Parent = ButtonInner,
                     FillDirection = Enum.FillDirection.Horizontal,
                     HorizontalAlignment = Enum.HorizontalAlignment.Center,
                     VerticalAlignment = Enum.VerticalAlignment.Center,
-                    Padding = UDim.new(0, 8),
-                    Parent = ButtonContent,
+                    SortOrder = Enum.SortOrder.LayoutOrder,
+                    Padding = UDim.new(0, 5),
                 })
 
                 local ButtonIcon
-                if BoxIcon then
-                    ButtonIcon = New("ImageLabel", {
-                        Image = BoxIcon.Url,
-                        ImageColor3 = BoxIcon.Custom and "WhiteColor" or "AccentColor",
-                        ImageRectOffset = BoxIcon.ImageRectOffset,
-                        ImageRectSize = BoxIcon.ImageRectSize,
+                if Icon then
+                    ButtonIcon = Library:Create("ImageLabel", {
+                        Name = "Icon",
+                        Parent = ButtonInner,
+                        BackgroundTransparency = 1,
+                        Image = Library:GetIcon(Icon),
+                        ImageColor3 = Library.Scheme.TextColor,
                         ImageTransparency = 0.5,
-                        Size = UDim2.fromOffset(16, 16),
-                        Parent = ButtonContent,
+                        Size = UDim2.new(0, 14, 0, 14),
+                        ZIndex = 5,
                     })
                 end
 
-                local ButtonLabel = New("TextLabel", {
-                    AutomaticSize = Enum.AutomaticSize.X,
+                local ButtonLabel = Library:Create("TextLabel", {
+                    Name = "Label",
+                    Parent = ButtonInner,
                     BackgroundTransparency = 1,
-                    Size = UDim2.fromOffset(0, 16),
-                    Text = Name,
-                    TextSize = 15,
+                    Font = Library.Font,
+                    Text = Title,
+                    TextColor3 = Library.Scheme.TextColor,
                     TextTransparency = 0.5,
-                    Parent = ButtonContent,
+                    TextSize = Library.TextSize or 13,
+                    AutomaticSize = Enum.AutomaticSize.X,
+                    Size = UDim2.new(0, 0, 1, 0),
+                    ZIndex = 5,
                 })
 
-                -- Accent indicator bar at the bottom of the button
-                local Indicator = New("Frame", {
-                    AnchorPoint = Vector2.new(0.5, 1),
-                    BackgroundColor3 = "AccentColor",
-                    BackgroundTransparency = 1,
-                    Position = UDim2.new(0.5, 0, 1, -1),
-                    Size = UDim2.new(0.5, 0, 0, 2),
+                local Indicator = Library:Create("Frame", {
+                    Name = "Indicator",
                     Parent = Button,
-                })
-                table.insert(
-                    Library.Corners,
-                    New("UICorner", {
-                        CornerRadius = UDim.new(1, 0),
-                        Parent = Indicator,
-                    })
-                )
-
-                local Line = Library:MakeLine(Button, {
-                    AnchorPoint = Vector2.new(0, 1),
-                    Position = UDim2.new(0, 0, 1, 1),
-                    Size = UDim2.new(1, 0, 0, 1),
-                })
-
-                local Container = New("Frame", {
+                    AnchorPoint = Vector2.new(0.5, 1),
+                    BackgroundColor3 = Library.Scheme.AccentColor,
+                    BorderSizePixel = 0,
+                    Position = UDim2.new(0.5, 0, 1, 0),
+                    Size = UDim2.new(0, 0, 0, 2),
                     BackgroundTransparency = 1,
-                    Position = UDim2.fromOffset(0, 35),
-                    Size = UDim2.new(1, 0, 1, -35),
+                    ZIndex = 5,
+                })
+
+                local Line = Library:Create("Frame", {
+                    Name = "RightDivider",
+                    Parent = Button,
+                    AnchorPoint = Vector2.new(1, 0.5),
+                    BackgroundColor3 = Library.Scheme.OutlineColor,
+                    BorderSizePixel = 0,
+                    Position = UDim2.new(1, 0, 0.5, 0),
+                    Size = UDim2.new(0, 1, 0.6, 0),
+                    Visible = true,
+                    ZIndex = 4,
+                })
+
+                local Container = Library:Create("ScrollingFrame", {
+                    Name = Title .. "Container",
+                    Parent = ContentHolder,
+                    Active = true,
+                    BackgroundTransparency = 1,
+                    BorderSizePixel = 0,
+                    Size = UDim2.new(1, 0, 1, 0),
+                    CanvasSize = UDim2.new(0, 0, 0, 0),
+                    ScrollBarThickness = 2,
+                    ScrollBarImageColor3 = Library.Scheme.AccentColor,
                     Visible = false,
-                    Parent = TabboxHolder,
+                    ZIndex = 3,
                 })
-                local List = New("UIListLayout", {
-                    Padding = UDim.new(0, 8),
+
+                local List = Library:Create("UIListLayout", {
                     Parent = Container,
-                })
-                New("UIPadding", {
-                    PaddingBottom = UDim.new(0, 7),
-                    PaddingLeft = UDim.new(0, 7),
-                    PaddingRight = UDim.new(0, 7),
-                    PaddingTop = UDim.new(0, 7),
-                    Parent = Container,
+                    SortOrder = Enum.SortOrder.LayoutOrder,
+                    Padding = UDim.new(0, 6),
                 })
 
-                local TabTweenInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-
-                local Tab = {
-                    ButtonHolder = Button,
-                    Container = Container,
-
-                    ButtonCovers = {
-                        BottomCover = Indicator,
-                        LeftCover = Indicator,
-                        RightCover = Indicator
-                    },
-
-                    Tab = Tab,
-                    Elements = {},
-                    DependencyBoxes = {},
-                }
-
-                function Tab:Show()
-                    if Tabbox.ActiveTab then
-                        Tabbox.ActiveTab:Hide()
-                    end
-
-                    TweenService:Create(ButtonLabel, TabTweenInfo, { TextTransparency = 0 }):Play()
-                    if ButtonIcon then
-                        TweenService:Create(ButtonIcon, TabTweenInfo, { ImageTransparency = 0 }):Play()
-                    end
-                    TweenService:Create(Indicator, TabTweenInfo, {
-                        BackgroundTransparency = 0,
-                        Size = UDim2.new(0.5, 0, 0, 2),
-                    }):Play()
-                    Line.Visible = false
-                    Container.Visible = true
-
-                    Tabbox.ActiveTab = Tab
-                    Tab:Resize()
-
-                    if Library.Searching then
-                        Library:UpdateSearch(Library.SearchText)
-                    end
-                end
-
-                function Tab:Hide()
-                    TweenService:Create(ButtonLabel, TabTweenInfo, { TextTransparency = 0.5 }):Play()
-                    if ButtonIcon then
-                        TweenService:Create(ButtonIcon, TabTweenInfo, { ImageTransparency = 0.5 }):Play()
-                    end
-                    -- Hide accent indicator
-                    TweenService:Create(Indicator, TabTweenInfo, { BackgroundTransparency = 1, Size = UDim2.new(0, 0, 0, 2) }):Play()
-                    Line.Visible = true
-                    Container.Visible = false
-
-                    Tabbox.ActiveTab = nil
-                end
-
-                function Tab:Resize()
-                    if Tabbox.ActiveTab ~= Tab then
-                        return
-                    end
-
-                    local ContentHeight = List.AbsoluteContentSize.Y / Library.DPIScale
-                    TabboxHolder.Size = UDim2.new(1, 0, 0, math.ceil(ContentHeight) + 49)
-                end
-
-                --// Automatic top-level TabBox resize
                 local ResizeQueued = false
 
                 local function QueueResize()
@@ -9821,44 +9792,120 @@ SplashOverlay.Visible = false
                     task.defer(function()
                         ResizeQueued = false
 
-                        if Tabbox.ActiveTab == Tab and TabboxHolder.Parent then
-                            Tab:Resize()
+                        if Tabbox.ActiveTab == TabObj and TabboxHolder.Parent and Container.Visible then
+                            TabObj:Resize()
                         end
                     end)
                 end
 
+                function TabObj:Resize()
+                    if Tabbox.ActiveTab ~= TabObj then
+                        return
+                    end
+
+                    local ContentHeight = List.AbsoluteContentSize.Y / Library.DPIScale
+                    Container.CanvasSize = UDim2.new(0, 0, 0, math.ceil(ContentHeight))
+                    TabboxHolder.Size = UDim2.new(1, 0, 0, math.ceil(ContentHeight) + 49)
+
+                    if Tab and Tab.RefreshSides then
+                        Tab:RefreshSides()
+                    end
+                end
+
+                function TabObj:Show()
+                    if Tabbox.ActiveTab and Tabbox.ActiveTab ~= TabObj then
+                        Tabbox.ActiveTab:Hide()
+                    end
+
+                    TweenService:Create(ButtonLabel, TabTweenInfo, { TextTransparency = 0 }):Play()
+                    if ButtonIcon then
+                        TweenService:Create(ButtonIcon, TabTweenInfo, { ImageTransparency = 0 }):Play()
+                    end
+                    TweenService:Create(Indicator, TabTweenInfo, {
+                        BackgroundTransparency = 0,
+                        Size = UDim2.new(0.5, 0, 0, 2),
+                    }):Play()
+
+                    Line.Visible = false
+                    Container.Visible = true
+                    Tabbox.ActiveTab = TabObj
+
+                    TabObj:Resize()
+                    QueueResize()
+
+                    if Library.Searching then
+                        Library:UpdateSearch(Library.SearchText)
+                    end
+                end
+
+                function TabObj:Hide()
+                    TweenService:Create(ButtonLabel, TabTweenInfo, { TextTransparency = 0.5 }):Play()
+                    if ButtonIcon then
+                        TweenService:Create(ButtonIcon, TabTweenInfo, { ImageTransparency = 0.5 }):Play()
+                    end
+                    TweenService:Create(Indicator, TabTweenInfo, {
+                        BackgroundTransparency = 1,
+                        Size = UDim2.new(0, 0, 0, 2),
+                    }):Play()
+
+                    Line.Visible = true
+                    Container.Visible = false
+
+                    if Tabbox.ActiveTab == TabObj then
+                        Tabbox.ActiveTab = nil
+                    end
+                end
+
+                --// Herda os métodos de elementos (Toggle, Slider, Dropdown, Button, etc.) apontando para este Container
+                setmetatable(TabObj, {
+                    __index = function(_, Key)
+                        local Func = Funcs and Funcs[Key]
+                        if type(Func) == "function" then
+                            return function(_, ...)
+                                local PreviousHolder = CurrentHolder
+                                CurrentHolder = Container
+                                local Results = { Func(TabObj, ...) }
+                                CurrentHolder = PreviousHolder
+                                QueueResize()
+                                return unpack(Results)
+                            end
+                        end
+                        return Funcs and Funcs[Key]
+                    end,
+                })
+
+                Library:GiveSignal(Button.MouseButton1Click:Connect(function()
+                    TabObj:Show()
+                end))
+
                 Library:GiveSignal(
                     List:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(QueueResize)
                 )
+                Library:GiveSignal(Container.ChildAdded:Connect(QueueResize))
+                Library:GiveSignal(Container.ChildRemoved:Connect(QueueResize))
 
-                function Tab:UpdateCorners()
-                    -- No-op: corner covers no longer needed
+                table.insert(Tabbox.Tabs, TabObj)
+                UpdateButtonWidths()
+
+                if #Tabbox.Tabs == 1 then
+                    TabObj:Show()
                 end
 
-                --// Execution \\--
-                if not Tabbox.ActiveTab then
-                    Tab:Show()
+                return TabObj
+            end
+
+            function Tabbox:ForceResize()
+                if Tabbox.ActiveTab and Tabbox.ActiveTab.Resize then
+                    Tabbox.ActiveTab:Resize()
                 end
-
-                Button.MouseButton1Click:Connect(Tab.Show)
-
-                setmetatable(Tab, BaseGroupbox)
-
-                Tabbox.Tabs[Name] = Tab
-                Tabbox:UpdateCorners()
-
-                Library:PlayElementEntrance({ Holder = Container }, Button)
-
-                return Tab
             end
 
-            if Info.Name then
-                Tab.Tabboxes[Info.Name] = Tabbox
-            else
-                table.insert(Tab.Tabboxes, Tabbox)
-            end
+            Tab.Tabboxes = Tab.Tabboxes or {}
+            table.insert(Tab.Tabboxes, Tabbox)
 
-            Library:PlayElementEntrance({ Holder = Container }, TabboxHolder)
+            if Tab.Elements then
+                table.insert(Tab.Elements, TabboxHolder)
+            end
 
             return Tabbox
         end
