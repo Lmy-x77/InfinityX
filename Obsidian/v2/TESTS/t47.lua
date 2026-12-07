@@ -2689,20 +2689,30 @@ do
             ModeButtons[Mode] = ModeButton
         end
 
-        function KeyPicker:Display(PickerText)
+function KeyPicker:Display(PickerText)
             if Library.Unloaded then
                 return
             end
 
-            local X, Y = Library:GetTextBounds(
-                PickerText or KeyPicker.DisplayValue,
+            local DisplayStr = PickerText or KeyPicker.DisplayValue
+            local MaxWidth = math.max(24, ToggleLabel.AbsoluteSize.X - 24)
+            local X, _ = Library:GetTextBounds(
+                DisplayStr,
                 Picker.FontFace,
                 Picker.TextSize,
-                ToggleLabel.AbsoluteSize.X
+                MaxWidth
             )
-            Picker.Text = PickerText or KeyPicker.DisplayValue
-            Picker.Size = UDim2.fromOffset((X + 9), (Y + 4))
+
+            Picker.Text = DisplayStr
+            Picker.TextTruncate = Enum.TextTruncate.AtEnd
+            Picker.Size = UDim2.fromOffset(math.clamp(X + 10, 22, MaxWidth), 18)
         end
+
+        Library:GiveSignal(ToggleLabel:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            if not Picking then
+                KeyPicker:Display()
+            end
+        end))
 
         function KeyPicker:Update()
             KeyPicker:Display()
@@ -8257,11 +8267,11 @@ function Library:CreateWindow(WindowInfo)
             )
         end
 
-        --// Estado inicial (síncrono, antes do primeiro frame)
+--// Estado inicial (síncrono, antes do primeiro frame)
         MainFrame.ClipsDescendants = true
         MainFrame.Size = UDim2.fromOffset(0, 3)
         MainFrame.Position = UDim2.new(0.5, 0, 0.5, -1.5)
-        MainFrameScale.Scale = WindowScale * 0.85
+        MainFrameScale.Scale = WindowScale
 
         MainOutline.Color = Library.Scheme.AccentColor
         MainOutline.Transparency = 1
@@ -8271,6 +8281,7 @@ function Library:CreateWindow(WindowInfo)
 
         SplashOverlay.Visible = true
         SplashOverlay.BackgroundTransparency = 0
+        SplashOverlay.BackgroundColor3 = Library.Scheme.BackgroundColor
 
         for Property, Value in LogoHidden do
             SplashLogo[Property] = Value
