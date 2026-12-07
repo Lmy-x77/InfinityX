@@ -6562,6 +6562,15 @@ do
             BoxHolder = TabboxWrapper,
         }
 
+        function InnerTabbox:ForceResize()
+            if InnerTabbox.ActiveTab then
+                InnerTabbox.ActiveTab:Resize()
+            end
+            if Groupbox and Groupbox.Resize then
+                Groupbox:Resize()
+            end
+        end
+
         local TotalButtons = 0
         local InnerTabTweenInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
@@ -8267,7 +8276,7 @@ function Library:CreateWindow(WindowInfo)
             )
         end
 
---// Estado inicial (síncrono, antes do primeiro frame)
+        --// Estado inicial (síncrono, antes do primeiro frame)
         MainFrame.ClipsDescendants = true
         MainFrame.Size = UDim2.fromOffset(0, 3)
         MainFrame.Position = UDim2.new(0.5, 0, 0.5, -1.5)
@@ -8648,6 +8657,46 @@ function Library:CreateWindow(WindowInfo)
             SplashOverlay.BackgroundTransparency = 0
             SplashLogo.Position = SplashLogoCenter
             MainFrame.ClipsDescendants = false
+
+SplashOverlay.Visible = false
+            SplashOverlay.BackgroundTransparency = 0
+            SplashLogo.Position = SplashLogoCenter
+            MainFrame.ClipsDescendants = false
+
+            task.defer(function()
+                if Library.Unloaded then
+                    return
+                end
+
+                for _, T in pairs(Library.Tabs) do
+                    if typeof(T) == "table" then
+                        for _, TB in pairs(T.Tabboxes or {}) do
+                            if TB.ForceResize then
+                                TB:ForceResize()
+                            elseif TB.ActiveTab and TB.ActiveTab.Resize then
+                                TB.ActiveTab:Resize()
+                            end
+                        end
+
+                        for _, GB in pairs(T.Groupboxes or {}) do
+                            for _, NTB in ipairs(GB.NestedTabboxes or {}) do
+                                if NTB.ForceResize then
+                                    NTB:ForceResize()
+                                elseif NTB.ActiveTab and NTB.ActiveTab.Resize then
+                                    NTB.ActiveTab:Resize()
+                                end
+                            end
+                            if GB.Resize then
+                                GB:Resize()
+                            end
+                        end
+
+                        if T.RefreshSides then
+                            T:RefreshSides()
+                        end
+                    end
+                end
+            end)
         end)
     end
 
@@ -9584,6 +9633,15 @@ function Library:CreateWindow(WindowInfo)
                 Holder = TabboxHolder,
                 Tabs = {}
             }
+
+            function Tabbox:ForceResize()
+                if Tabbox.ActiveTab then
+                    Tabbox.ActiveTab:Resize()
+                end
+                if Tab and Tab.RefreshSides then
+                    Tab:RefreshSides()
+                end
+            end
 
             function Tabbox:UpdateCorners()
                 for _, Tab in Tabbox.Tabs do
