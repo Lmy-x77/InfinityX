@@ -254,6 +254,9 @@ local UI_CONFIG = {
     IntroBarHideDuration = 0.5,
     IntroExpandDuration = 1.4,
     IntroBrandFadeDuration = 0.7,
+
+    IntroLineHold = 0.12,
+    IntroLogoFlyDuration = 0.8,
 }
 
 local NavigationConfig = {
@@ -8249,6 +8252,21 @@ function Library:CreateWindow(WindowInfo)
         LoadingPercent.Text = string.format("%d%%", math.floor(Value + 0.5))
     end
 
+    local IntroLine = New("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundColor3 = "AccentColor",
+        BackgroundTransparency = 1,
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(0, 3),
+        Visible = false,
+        ZIndex = 5000,
+        Parent = ScreenGui,
+    })
+    New("UICorner", {
+        CornerRadius = UDim.new(1, 0),
+        Parent = IntroLine,
+    })
+
     local function PlayWindowEntrance()
         --// Cancela tweens de uma entrada anterior
         for _, Tween in Library.ActiveEntranceTweens do
@@ -8258,11 +8276,15 @@ function Library:CreateWindow(WindowInfo)
         end
         table.clear(Library.ActiveEntranceTweens)
 
+        --// Esconde a janela NA MESMA frame em que o Toggle a mostrou (sem piscada)
+        MainFrame.Visible = false
+
         local FinalSize = MainFrame.Size
         local FinalPosition = MainFrame.Position
 
         local WindowScale = Library.DPIScale
             * (Library.IsMobile and UI_CONFIG.MobileWindowScale or 1)
+        local ContentScale = Library.IsMobile and UI_CONFIG.MobileSplashScale or 1
 
         local IntroWidth = math.min(
             Library.IsMobile and UI_CONFIG.MobileIntroWidth or UI_CONFIG.IntroWidth,
@@ -8273,10 +8295,15 @@ function Library:CreateWindow(WindowInfo)
             FinalSize.Y.Offset * 0.92
         )
 
+        local VisualWidth = IntroWidth * WindowScale
+        local VisualHeight = IntroHeight * WindowScale
+
         local LineSize = UDim2.fromOffset(IntroWidth, 3)
-        local LinePosition = UDim2.new(0.5, -IntroWidth / 2, 0.5, -1.5)
+        local LinePosition = UDim2.new(0.5, -VisualWidth / 2, 0.5, -1.5)
         local IntroSize = UDim2.fromOffset(IntroWidth, IntroHeight)
-        local IntroPosition = UDim2.new(0.5, -IntroWidth / 2, 0.5, -IntroHeight / 2)
+        local IntroPosition = UDim2.new(0.5, -VisualWidth / 2, 0.5, -VisualHeight / 2)
+
+        local IconProperty = IsImageLogo and "ImageTransparency" or "TextTransparency"
 
         local function Play(Target, Info, Properties)
             local Tween = TweenService:Create(Target, Info, Properties)
@@ -8309,19 +8336,23 @@ function Library:CreateWindow(WindowInfo)
 
         --// Estado inicial (síncrono, antes do primeiro frame)
         MainFrame.ClipsDescendants = true
-        MainFrame.Size = UDim2.fromOffset(0, 3)
-        MainFrame.Position = UDim2.new(0.5, 0, 0.5, -1.5)
+        MainFrame.Size = LineSize
+        MainFrame.Position = LinePosition
         MainFrameScale.Scale = WindowScale
 
         MainOutline.Color = Library.Scheme.AccentColor
-        MainOutline.Transparency = 1
-        MainShadowOutline.Transparency = 1
+        MainOutline.Transparency = 0
+        MainShadowOutline.Transparency = 0
 
         WindowTitle.TextTransparency = 1
+        WindowIcon[IconProperty] = 1
+
+        IntroLine.Size = UDim2.fromOffset(0, 3)
+        IntroLine.BackgroundTransparency = 1
+        IntroLine.Visible = true
 
         SplashOverlay.Visible = true
         SplashOverlay.BackgroundTransparency = 0
-        SplashOverlay.BackgroundColor3 = Library.Scheme.BackgroundColor
 
         for Property, Value in LogoHidden do
             SplashLogo[Property] = Value
@@ -8365,51 +8396,52 @@ function Library:CreateWindow(WindowInfo)
         SetProgress(0)
 
         task.spawn(function()
-            --// 1) Uma linha acende no centro e se abre em janela
-            local LineInfo = TweenInfo.new(
-                UI_CONFIG.IntroLineDuration,
-                Enum.EasingStyle.Quint,
-                Enum.EasingDirection.Out
+            --// 1) A linha acende e cresce do centro
+            local LineGrow = Play(
+                IntroLine,
+                TweenInfo.new(UI_CONFIG.IntroLineDuration, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+                { Size = UDim2.fromOffset(VisualWidth, 3) }
             )
+            Play(
+                IntroLine,
+                TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                { BackgroundTransparency = 0 }
+            )
+
+            if not Await(LineGrow) then
+                return
+            end
+            task.wait(UI_CONFIG.IntroLineHold)
+            if Library.Unloaded then
+                return
+            end
+
+            --// 2) A janela assume a linha e se abre (a linha some junto)
+            MainFrame.Visible = Library.Toggled
+
             local OpenInfo = TweenInfo.new(
                 UI_CONFIG.IntroRevealDuration,
                 Enum.EasingStyle.Quint,
                 Enum.EasingDirection.Out
             )
-
-            local LineTween = Play(MainFrame, LineInfo, {
-                Size = LineSize,
-                Position = LinePosition,
-            })
-            Play(MainOutline, LineInfo, { Transparency = 0 })
-            Play(MainShadowOutline, LineInfo, { Transparency = 0 })
-            Play(
-                MainFrameScale,
-                TweenInfo.new(
-                    UI_CONFIG.IntroLineDuration + UI_CONFIG.IntroRevealDuration,
-                    Enum.EasingStyle.Quint,
-                    Enum.EasingDirection.Out
-                ),
-                { Scale = WindowScale }
-            )
-
-            if not Await(LineTween) then
-                return
-            end
-            task.wait(0.1)
-
             local OpenTween = Play(MainFrame, OpenInfo, {
                 Size = IntroSize,
                 Position = IntroPosition,
             })
             Play(MainOutline, OpenInfo, { Color = Library.Scheme.OutlineColor })
+            Play(
+                IntroLine,
+                TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                { BackgroundTransparency = 1 }
+            )
 
             if not Await(OpenTween) then
                 return
             end
+            IntroLine.Visible = false
             task.wait(0.2)
 
-            --// 2) Brilho + logo (gira, cresce com mola e faz fade) + anel
+            --// 3) Brilho + logo (gira, cresce com mola e faz fade) + anel
             local GlowInfo = TweenInfo.new(1.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
             local GlowTween = Play(SplashGlowScale, GlowInfo, { Scale = 1 })
             for _, Layer in GlowLayers do
@@ -8439,7 +8471,7 @@ function Library:CreateWindow(WindowInfo)
                 return
             end
 
-            --// 3) Título aparece letra por letra
+            --// 4) Título aparece letra por letra
             local LetterInfo = TweenInfo.new(
                 UI_CONFIG.IntroLetterDuration,
                 Enum.EasingStyle.Quint,
@@ -8499,12 +8531,12 @@ function Library:CreateWindow(WindowInfo)
                 { Scale = 1.12 }
             )
 
-            task.wait(0.5)
+            task.wait(0.4)
             if Library.Unloaded then
                 return
             end
 
-            --// 4) Barra abre do centro
+            --// 5) Barra abre do centro
             LoadingTrack.Visible = true
 
             local BarInfo = TweenInfo.new(
@@ -8538,48 +8570,56 @@ function Library:CreateWindow(WindowInfo)
             end
             task.wait(0.15)
 
-            --// 5) Progresso por etapas (a ponta "pulsa" a cada etapa)
+            --// 6) Progresso contínuo (uma curva só); as etapas trocam ao cruzar cada faixa
             local TotalWeight = 0
             for _, Stage in LoadingStages do
                 TotalWeight += Stage.Weight
             end
 
-            local Reached = 0
-            for _, Stage in LoadingStages do
-                SetStatus(Stage.Text())
-                PopTip()
-
-                local Share = Stage.Weight / TotalWeight
-                local From = Reached
-                local To = Reached + Share * 100
-                local Duration = UI_CONFIG.IntroLoadingDuration * Share
-                local Elapsed = 0
-
-                while Elapsed < Duration do
-                    Elapsed += RunService.RenderStepped:Wait()
-                    if Library.Unloaded then
-                        return
-                    end
-
-                    local Alpha = TweenService:GetValue(
-                        math.min(Elapsed / Duration, 1),
-                        Enum.EasingStyle.Sine,
-                        Enum.EasingDirection.InOut
-                    )
-                    SetProgress(From + (To - From) * Alpha)
-                end
-
-                Reached = To
-                SetProgress(Reached)
+            local StageEnds = {}
+            local Accumulated = 0
+            for Index, Stage in ipairs(LoadingStages) do
+                Accumulated += Stage.Weight
+                StageEnds[Index] = Accumulated / TotalWeight * 100
             end
 
+            local StageIndex = 0
+            local Elapsed = 0
+            local TotalTime = UI_CONFIG.IntroLoadingDuration
+
+            while Elapsed < TotalTime do
+                Elapsed += RunService.RenderStepped:Wait()
+                if Library.Unloaded then
+                    return
+                end
+
+                local Alpha = TweenService:GetValue(
+                    math.min(Elapsed / TotalTime, 1),
+                    Enum.EasingStyle.Sine,
+                    Enum.EasingDirection.InOut
+                )
+                local Value = Alpha * 100
+
+                while
+                    StageIndex < #LoadingStages
+                    and (StageIndex == 0 or Value >= StageEnds[StageIndex])
+                do
+                    StageIndex += 1
+                    SetStatus(LoadingStages[StageIndex].Text())
+                    PopTip()
+                end
+
+                SetProgress(Value)
+            end
+
+            SetProgress(100)
             PopTip()
             task.wait(0.35)
             if Library.Unloaded then
                 return
             end
 
-            --// 6) Barra fecha para o centro
+            --// 7) Barra fecha para o centro
             ShimmerTween:Cancel()
             RingSizeTween:Cancel()
             RingFadeTween:Cancel()
@@ -8617,7 +8657,7 @@ function Library:CreateWindow(WindowInfo)
             end
             LoadingTrack.Visible = false
 
-            --// 7) Janela expande até o Size final
+            --// 8) Janela expande até o Size final
             local ExpandTween = Play(
                 MainFrame,
                 TweenInfo.new(
@@ -8636,7 +8676,7 @@ function Library:CreateWindow(WindowInfo)
             end
             task.wait(0.2)
 
-            --// 8) Logo/textos somem e a interface aparece
+            --// 9) Revelação: a logo voa até o ícone do header e a interface aparece
             BreathTween:Cancel()
 
             local TabsGoal = Tabs.Position
@@ -8648,6 +8688,28 @@ function Library:CreateWindow(WindowInfo)
             Library:FlushPendingTabEntrances(0.15)
             Library:FlushPendingEntrances(0.3)
 
+            --// Para onde a logo vai (centro do ícone do header)
+            local TotalScale = math.max(MainFrameScale.Scale * ContentScale, 0.01)
+            local IconCenter = WindowIcon.AbsolutePosition + WindowIcon.AbsoluteSize / 2
+            local LogoCenter = SplashLogo.AbsolutePosition + SplashLogo.AbsoluteSize / 2
+            local Delta = (IconCenter - LogoCenter) / TotalScale
+
+            local FlyGoal = {
+                Position = UDim2.new(
+                    SplashLogoCenter.X.Scale,
+                    SplashLogoCenter.X.Offset + Delta.X,
+                    SplashLogoCenter.Y.Scale,
+                    SplashLogoCenter.Y.Offset + Delta.Y
+                ),
+                Rotation = 0,
+            }
+            if IsImageLogo then
+                local IconSize = WindowIcon.AbsoluteSize / TotalScale
+                FlyGoal.Size = UDim2.fromOffset(IconSize.X, IconSize.Y)
+            else
+                FlyGoal.TextSize = math.max(math.floor(16 / ContentScale + 0.5), 8)
+            end
+
             local FadeInfo = TweenInfo.new(
                 UI_CONFIG.IntroBrandFadeDuration,
                 Enum.EasingStyle.Quad,
@@ -8655,8 +8717,17 @@ function Library:CreateWindow(WindowInfo)
             )
             local SlideInfo = TweenInfo.new(0.8, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
+            local FlyTween = Play(
+                SplashLogo,
+                TweenInfo.new(
+                    UI_CONFIG.IntroLogoFlyDuration,
+                    Enum.EasingStyle.Quint,
+                    Enum.EasingDirection.InOut
+                ),
+                FlyGoal
+            )
             local OverlayFade = Play(SplashOverlay, FadeInfo, { BackgroundTransparency = 1 })
-            Play(SplashLogo, FadeInfo, LogoExit)
+
             for _, Letter in TitleLetters do
                 Play(Letter, FadeInfo, { TextTransparency = 1 })
             end
@@ -8683,15 +8754,16 @@ function Library:CreateWindow(WindowInfo)
             if not Await(OverlayFade) then
                 return
             end
+            if not Await(FlyTween) then
+                return
+            end
+
+            --// A logo "pousa" no ícone real do header
+            WindowIcon[IconProperty] = 0
+            SplashLogo[IconProperty] = 1
 
             SplashOverlay.Visible = false
             SplashOverlay.BackgroundTransparency = 0
-            SplashLogo.Position = SplashLogoCenter
-            MainFrame.ClipsDescendants = false
-
-SplashOverlay.Visible = false
-            SplashOverlay.BackgroundTransparency = 0
-            SplashLogo.Position = SplashLogoCenter
             MainFrame.ClipsDescendants = false
 
             task.defer(function()
