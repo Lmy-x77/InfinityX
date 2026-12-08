@@ -244,15 +244,15 @@ local UI_CONFIG = {
     MobileWindowScale = 0.90,
     MobileSplashScale = 0.85,
 
-    IntroLineDuration = 0.65,
-    IntroRevealDuration = 0.85,
+    IntroLineDuration = 0.38,
+    IntroRevealDuration = 0.58,
     IntroLogoDuration = 1.0,
     IntroLetterDelay = 0.04,
     IntroLetterDuration = 0.5,
     IntroBarShowDuration = 0.55,
-    IntroLoadingDuration = 3.6,
+    IntroLoadingDuration = 1.6,
     IntroBarHideDuration = 0.5,
-    IntroExpandDuration = 1.4,
+    IntroExpandDuration = 0.7,
     IntroBrandFadeDuration = 0.7,
 
     IntroLineHold = 0.12,
@@ -1687,74 +1687,16 @@ end
 
 --// Entrance Animations \\--
 function Library:RunElementEntrance(Holder: GuiObject, MatchColor: Color3, Delay: number)
-    if Library.Unloaded or not Holder or not Holder.Parent then
-        return
-    end
-
-    -- Garante que o Holder já tem o tamanho final antes de criar o cover,
-    -- evitando o cover cortado/errado quando o AutomaticSize ainda não assentou
-    if Holder.AbsoluteSize.Y <= 0 then
-        task.defer(function()
-            Library:RunElementEntrance(Holder, MatchColor, Delay)
-        end)
-        return
-    end
-
-    local Cover = New("Frame", {
-        BackgroundColor3 = MatchColor,
-        BackgroundTransparency = 0,
-        Size = UDim2.fromScale(1, 1),
-        ZIndex = (Holder.ZIndex or 1) + 10,
-        Parent = Holder,
-    })
-
-    -- Leve brilho que passa por cima no momento da revelação
-    local Shine = New("Frame", {
-        BackgroundColor3 = "WhiteColor",
-        BackgroundTransparency = 0.82,
-        Size = UDim2.fromScale(1, 1),
-        ZIndex = Cover.ZIndex + 1,
-        Parent = Cover,
-    })
-
-    task.delay(Delay, function()
-        if Library.Unloaded or not Cover.Parent then
-            if Cover and Cover.Parent then
-                Cover:Destroy()
-            end
-            return
-        end
-
-        local FadeTween = TweenService:Create(
-            Cover,
-            TweenInfo.new(0.38, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-            { BackgroundTransparency = 1 }
-        )
-        local ShineTween = TweenService:Create(
-            Shine,
-            TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-            { BackgroundTransparency = 1 }
-        )
-
-        FadeTween:Play()
-        ShineTween:Play()
-
-        FadeTween.Completed:Once(function()
-            if Cover and Cover.Parent then
-                Cover:Destroy()
-            end
-        end)
-    end)
+    -- Efeito decorativo desativado: criar Cover + Shine para cada componente
+    -- durante a abertura gera muitas Instances/Tweens e causa picos de frame.
+    -- A animação principal da linha/janela continua normalmente.
+    return
 end
 
 function Library:FlushPendingEntrances(BaseDelay: number?)
-    local Queue = Library.PendingEntrances
-    Library.PendingEntrances = {}
-
-    for Index, Entry in ipairs(Queue) do
-        local Delay = (BaseDelay or 0) + math.min((Index - 1) * 0.025, 0.5)
-        Library:RunElementEntrance(Entry.Holder, Entry.Color, Delay)
-    end
+    -- As entradas individuais foram desativadas para evitar milhares de
+    -- Frames/Tweens simultâneos em interfaces grandes.
+    table.clear(Library.PendingEntrances)
 end
 
 function Library:RunTabEntrance(TabButtonInstance, Delay)
@@ -8122,6 +8064,21 @@ function Library:CreateWindow(WindowInfo)
         Parent = LoadingShimmer,
     })
 
+    --// Glow suave atrás do preenchimento
+    local LoadingGlow = New("Frame", {
+        AnchorPoint = Vector2.new(0, 0.5),
+        BackgroundColor3 = "AccentColor",
+        BackgroundTransparency = 1,
+        Position = UDim2.fromScale(0, 0.5),
+        Size = UDim2.new(0, 0, 0, 16),
+        ZIndex = 1002,
+        Parent = LoadingTrack,
+    })
+    New("UICorner", {
+        CornerRadius = UDim.new(1, 0),
+        Parent = LoadingGlow,
+    })
+
     --// Ponta luminosa da barra
     local LoadingTip = New("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
@@ -8248,24 +8205,10 @@ function Library:CreateWindow(WindowInfo)
         local Alpha = math.clamp(Value / 100, 0, 1)
 
         LoadingFill.Size = UDim2.fromScale(Alpha, 1)
+        LoadingGlow.Size = UDim2.new(Alpha, 0, 0, 16)
         LoadingTip.Position = UDim2.fromScale(Alpha, 0.5)
         LoadingPercent.Text = string.format("%d%%", math.floor(Value + 0.5))
     end
-
-    local IntroLine = New("Frame", {
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        BackgroundColor3 = "AccentColor",
-        BackgroundTransparency = 1,
-        Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromOffset(0, 3),
-        Visible = false,
-        ZIndex = 5000,
-        Parent = ScreenGui,
-    })
-    New("UICorner", {
-        CornerRadius = UDim.new(1, 0),
-        Parent = IntroLine,
-    })
 
     local function PlayWindowEntrance()
         --// Cancela tweens de uma entrada anterior
@@ -8335,24 +8278,23 @@ function Library:CreateWindow(WindowInfo)
         end
 
         --// Estado inicial (síncrono, antes do primeiro frame)
+        local SplashColor = Library:GetBetterColor(Library.Scheme.BackgroundColor, -1)
+
         MainFrame.ClipsDescendants = true
-        MainFrame.Size = LineSize
-        MainFrame.Position = LinePosition
+        MainFrame.Size = UDim2.fromOffset(0, 3)
+        MainFrame.Position = UDim2.new(0.5, 0, 0.5, -1.5)
         MainFrameScale.Scale = WindowScale
 
         MainOutline.Color = Library.Scheme.AccentColor
-        MainOutline.Transparency = 0
-        MainShadowOutline.Transparency = 0
+        MainOutline.Transparency = 1
+        MainShadowOutline.Transparency = 1
 
         WindowTitle.TextTransparency = 1
         WindowIcon[IconProperty] = 1
 
-        IntroLine.Size = UDim2.fromOffset(0, 3)
-        IntroLine.BackgroundTransparency = 1
-        IntroLine.Visible = true
-
         SplashOverlay.Visible = true
         SplashOverlay.BackgroundTransparency = 0
+        SplashOverlay.BackgroundColor3 = Library.Scheme.AccentColor
 
         for Property, Value in LogoHidden do
             SplashLogo[Property] = Value
@@ -8392,23 +8334,38 @@ function Library:CreateWindow(WindowInfo)
         LoadingShimmer.Position = UDim2.fromScale(-0.4, 0)
         LoadingTip.BackgroundTransparency = 1
         LoadingTipGlow.BackgroundTransparency = 1
+        LoadingGlow.BackgroundTransparency = 1
         LoadingTipScale.Scale = 1
         SetProgress(0)
 
         task.spawn(function()
-            --// 1) A linha acende e cresce do centro
-            local LineGrow = Play(
-                IntroLine,
-                TweenInfo.new(UI_CONFIG.IntroLineDuration, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-                { Size = UDim2.fromOffset(VisualWidth, 3) }
-            )
-            Play(
-                IntroLine,
-                TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-                { BackgroundTransparency = 0 }
+            --// Espera a travada do carregamento passar (3 frames estáveis seguidos)
+            local Stable = 0
+            local Waited = 0
+            while Stable < 3 and Waited < 1.5 do
+                local Dt = RunService.RenderStepped:Wait()
+                if Library.Unloaded then
+                    return
+                end
+
+                Waited += Dt
+                Stable = Dt < 0.04 and (Stable + 1) or 0
+            end
+
+            --// Só agora a janela (já com 0x3 e overlay accent) aparece
+            MainFrame.Visible = Library.Toggled
+
+            --// 1) A linha (a própria janela) cresce do centro
+            local LineTween = Play(
+                MainFrame,
+                TweenInfo.new(UI_CONFIG.IntroLineDuration, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut),
+                {
+                    Size = LineSize,
+                    Position = LinePosition,
+                }
             )
 
-            if not Await(LineGrow) then
+            if not Await(LineTween) then
                 return
             end
             task.wait(UI_CONFIG.IntroLineHold)
@@ -8416,30 +8373,27 @@ function Library:CreateWindow(WindowInfo)
                 return
             end
 
-            --// 2) A janela assume a linha e se abre (a linha some junto)
-            MainFrame.Visible = Library.Toggled
-
+            --// 2) A mesma linha se abre em janela (cor, contorno e tamanho juntos)
             local OpenInfo = TweenInfo.new(
                 UI_CONFIG.IntroRevealDuration,
-                Enum.EasingStyle.Quint,
-                Enum.EasingDirection.Out
+                Enum.EasingStyle.Quart,
+                Enum.EasingDirection.InOut
             )
             local OpenTween = Play(MainFrame, OpenInfo, {
                 Size = IntroSize,
                 Position = IntroPosition,
             })
-            Play(MainOutline, OpenInfo, { Color = Library.Scheme.OutlineColor })
-            Play(
-                IntroLine,
-                TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-                { BackgroundTransparency = 1 }
-            )
+            Play(SplashOverlay, OpenInfo, { BackgroundColor3 = SplashColor })
+            Play(MainOutline, OpenInfo, {
+                Transparency = 0,
+                Color = Library.Scheme.OutlineColor,
+            })
+            Play(MainShadowOutline, OpenInfo, { Transparency = 0 })
 
             if not Await(OpenTween) then
                 return
             end
-            IntroLine.Visible = false
-            task.wait(0.2)
+            task.wait(0.25)
 
             --// 3) Brilho + logo (gira, cresce com mola e faz fade) + anel
             local GlowInfo = TweenInfo.new(1.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
@@ -8558,6 +8512,7 @@ function Library:CreateWindow(WindowInfo)
             })
             Play(LoadingTip, BarInfo, { BackgroundTransparency = 0.1 })
             Play(LoadingTipGlow, BarInfo, { BackgroundTransparency = 0.75 })
+            Play(LoadingGlow, BarInfo, { BackgroundTransparency = 0.86 })
 
             local ShimmerTween = Play(
                 LoadingShimmer,
@@ -8570,7 +8525,7 @@ function Library:CreateWindow(WindowInfo)
             end
             task.wait(0.15)
 
-            --// 6) Progresso contínuo (uma curva só); as etapas trocam ao cruzar cada faixa
+            --// Faixas de cada etapa (peso -> % acumulada)
             local TotalWeight = 0
             for _, Stage in LoadingStages do
                 TotalWeight += Stage.Weight
@@ -8585,31 +8540,46 @@ function Library:CreateWindow(WindowInfo)
 
             local StageIndex = 0
             local Elapsed = 0
+            local Displayed = 0
             local TotalTime = UI_CONFIG.IntroLoadingDuration
+            local UpdateAccumulator = 0
+            local UpdateInterval = 1 / 30
 
-            while Elapsed < TotalTime do
-                Elapsed += RunService.RenderStepped:Wait()
+            while Elapsed < TotalTime or Displayed < 99.6 do
+                local Dt = RunService.RenderStepped:Wait()
                 if Library.Unloaded then
                     return
                 end
+
+                Elapsed += Dt
+                UpdateAccumulator += Dt
+
+                -- Limita as atualizações de texto/tamanho a 30 por segundo.
+                -- A renderização continua fluida, com bem menos trabalho de Lua/UI.
+                if UpdateAccumulator < UpdateInterval and Elapsed < TotalTime then
+                    continue
+                end
+                UpdateAccumulator = 0
 
                 local Alpha = TweenService:GetValue(
                     math.min(Elapsed / TotalTime, 1),
                     Enum.EasingStyle.Sine,
                     Enum.EasingDirection.InOut
                 )
-                local Value = Alpha * 100
+                local Target = Alpha * 100
+
+                Displayed += (Target - Displayed) * math.min(Dt * 9, 1)
 
                 while
                     StageIndex < #LoadingStages
-                    and (StageIndex == 0 or Value >= StageEnds[StageIndex])
+                    and (StageIndex == 0 or Displayed >= StageEnds[StageIndex])
                 do
                     StageIndex += 1
                     SetStatus(LoadingStages[StageIndex].Text())
                     PopTip()
                 end
 
-                SetProgress(Value)
+                SetProgress(Displayed)
             end
 
             SetProgress(100)
@@ -8643,6 +8613,7 @@ function Library:CreateWindow(WindowInfo)
             })
             Play(LoadingTip, HideInfo, { BackgroundTransparency = 1 })
             Play(LoadingTipGlow, HideInfo, { BackgroundTransparency = 1 })
+            Play(LoadingGlow, HideInfo, { BackgroundTransparency = 1 })
             Play(LoadingStatus, HideInfo, {
                 TextTransparency = 1,
                 Position = UDim2.fromOffset(0, SplashStatusY - 8),
@@ -8764,6 +8735,7 @@ function Library:CreateWindow(WindowInfo)
 
             SplashOverlay.Visible = false
             SplashOverlay.BackgroundTransparency = 0
+            SplashOverlay.BackgroundColor3 = SplashColor
             MainFrame.ClipsDescendants = false
 
             task.defer(function()
