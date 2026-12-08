@@ -6673,17 +6673,48 @@ do
                 InnerTabbox.ActiveTab = nil
             end
 
+
             function Tab:Resize()
                 if InnerTabbox.ActiveTab ~= Tab then
                     return
                 end
 
-                local ContentHeight = (TabList.AbsoluteContentSize.Y / Library.DPIScale) + 11
+                task.defer(function()
+                    if not TabContainer.Parent or InnerTabbox.ActiveTab ~= Tab then
+                        return
+                    end
 
-                TabContainer.Size = UDim2.new(1, 0, 0, ContentHeight)
-                TabboxWrapper.Size = UDim2.new(1, 0, 0, 37 + ContentHeight)
+                    local Scale = Library.DPIScale *
+                        (Library.IsMobile and UI_CONFIG.MobileWindowScale or 1)
 
-                Groupbox:Resize()
+                    Scale = math.max(Scale, 0.01)
+
+                    local ContentHeight = math.ceil(
+                        TabList.AbsoluteContentSize.Y / Scale
+                    )
+
+                    -- Atualiza o tamanho do conteúdo
+                    TabContainer.Size = UDim2.new(
+                        1, 0,
+                        0, ContentHeight + 12
+                    )
+
+                    -- Atualiza o tamanho externo do Tabbox
+                    TabboxWrapper.Size = UDim2.new(
+                        1, 0,
+                        0, 37 + ContentHeight + 12
+                    )
+
+                    -- Atualiza o Groupbox pai
+                    Groupbox:Resize()
+
+                    -- Atualiza novamente após o Roblox recalcular o layout
+                    task.defer(function()
+                        if TabContainer.Parent and InnerTabbox.ActiveTab == Tab then
+                            Groupbox:Resize()
+                        end
+                    end)
+                end)
             end
 
             --// Automatic nested TabBox resize
@@ -9492,7 +9523,15 @@ SplashOverlay.Visible = false
             }
 
             function Groupbox:Resize()
-                local ContentHeight = (GroupboxList.AbsoluteContentSize.Y / Library.DPIScale) + 49
+                local Scale = Library.DPIScale *
+                    (Library.IsMobile and UI_CONFIG.MobileWindowScale or 1)
+
+                Scale = math.max(Scale, 0.01)
+
+                local ContentHeight = math.ceil(
+                    GroupboxList.AbsoluteContentSize.Y / Scale
+                ) + 49
+
                 Groupbox.ExpandedHeight = ContentHeight
 
                 if not Groupbox.Collapsed then
@@ -9798,18 +9837,40 @@ SplashOverlay.Visible = false
                     end)
                 end
 
+
                 function TabObj:Resize()
                     if Tabbox.ActiveTab ~= TabObj then
                         return
                     end
 
-                    local ContentHeight = List.AbsoluteContentSize.Y / Library.DPIScale
-                    Container.CanvasSize = UDim2.new(0, 0, 0, math.ceil(ContentHeight))
-                    TabboxHolder.Size = UDim2.new(1, 0, 0, math.ceil(ContentHeight) + 49)
+                    task.defer(function()
+                        if not Container.Parent or Tabbox.ActiveTab ~= TabObj then
+                            return
+                        end
 
-                    if Tab and Tab.RefreshSides then
-                        Tab:RefreshSides()
-                    end
+                        local Scale = Library.DPIScale *
+                            (Library.IsMobile and UI_CONFIG.MobileWindowScale or 1)
+
+                        Scale = math.max(Scale, 0.01)
+
+                        local ContentHeight = math.ceil(
+                            TabList.AbsoluteContentSize.Y / Scale
+                        )
+
+                        Container.CanvasSize = UDim2.new(
+                            0, 0,
+                            0, ContentHeight + 8
+                        )
+
+                        TabboxHolder.Size = UDim2.new(
+                            1, 0,
+                            0, ContentHeight + 57
+                        )
+
+                        if Tab and Tab.RefreshSides then
+                            Tab:RefreshSides()
+                        end
+                    end)
                 end
 
                 function TabObj:Show()
