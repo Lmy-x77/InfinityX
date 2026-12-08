@@ -8354,8 +8354,6 @@ function Library:CreateWindow(WindowInfo)
         SplashOverlay.BackgroundTransparency = 0
         SplashOverlay.BackgroundColor3 = Library.Scheme.AccentColor
 
-        MainFrame.Visible = Library.Toggled
-
         for Property, Value in LogoHidden do
             SplashLogo[Property] = Value
         end
@@ -8399,6 +8397,22 @@ function Library:CreateWindow(WindowInfo)
         SetProgress(0)
 
         task.spawn(function()
+            --// Espera a travada do carregamento passar (3 frames estáveis seguidos)
+            local Stable = 0
+            local Waited = 0
+            while Stable < 3 and Waited < 1.5 do
+                local Dt = RunService.RenderStepped:Wait()
+                if Library.Unloaded then
+                    return
+                end
+
+                Waited += Dt
+                Stable = Dt < 0.04 and (Stable + 1) or 0
+            end
+
+            --// Só agora a janela (já com 0x3 e overlay accent) aparece
+            MainFrame.Visible = Library.Toggled
+
             --// 1) A linha (a própria janela) cresce do centro
             local LineTween = Play(
                 MainFrame,
@@ -8568,6 +8582,19 @@ function Library:CreateWindow(WindowInfo)
                 return
             end
             task.wait(0.15)
+
+            --// Faixas de cada etapa (peso -> % acumulada)
+            local TotalWeight = 0
+            for _, Stage in LoadingStages do
+                TotalWeight += Stage.Weight
+            end
+
+            local StageEnds = {}
+            local Accumulated = 0
+            for Index, Stage in ipairs(LoadingStages) do
+                Accumulated += Stage.Weight
+                StageEnds[Index] = Accumulated / TotalWeight * 100
+            end
 
             local StageIndex = 0
             local Elapsed = 0
