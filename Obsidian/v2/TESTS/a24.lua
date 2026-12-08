@@ -244,15 +244,15 @@ local UI_CONFIG = {
     MobileWindowScale = 0.90,
     MobileSplashScale = 0.85,
 
-    IntroLineDuration = 0.8,
-    IntroRevealDuration = 1.15,
+    IntroLineDuration = 0.38,
+    IntroRevealDuration = 0.58,
     IntroLogoDuration = 1.0,
     IntroLetterDelay = 0.04,
     IntroLetterDuration = 0.5,
     IntroBarShowDuration = 0.55,
-    IntroLoadingDuration = 3.6,
+    IntroLoadingDuration = 1.6,
     IntroBarHideDuration = 0.5,
-    IntroExpandDuration = 1.4,
+    IntroExpandDuration = 0.7,
     IntroBrandFadeDuration = 0.7,
 
     IntroLineHold = 0.12,
@@ -1687,74 +1687,16 @@ end
 
 --// Entrance Animations \\--
 function Library:RunElementEntrance(Holder: GuiObject, MatchColor: Color3, Delay: number)
-    if Library.Unloaded or not Holder or not Holder.Parent then
-        return
-    end
-
-    -- Garante que o Holder já tem o tamanho final antes de criar o cover,
-    -- evitando o cover cortado/errado quando o AutomaticSize ainda não assentou
-    if Holder.AbsoluteSize.Y <= 0 then
-        task.defer(function()
-            Library:RunElementEntrance(Holder, MatchColor, Delay)
-        end)
-        return
-    end
-
-    local Cover = New("Frame", {
-        BackgroundColor3 = MatchColor,
-        BackgroundTransparency = 0,
-        Size = UDim2.fromScale(1, 1),
-        ZIndex = (Holder.ZIndex or 1) + 10,
-        Parent = Holder,
-    })
-
-    -- Leve brilho que passa por cima no momento da revelação
-    local Shine = New("Frame", {
-        BackgroundColor3 = "WhiteColor",
-        BackgroundTransparency = 0.82,
-        Size = UDim2.fromScale(1, 1),
-        ZIndex = Cover.ZIndex + 1,
-        Parent = Cover,
-    })
-
-    task.delay(Delay, function()
-        if Library.Unloaded or not Cover.Parent then
-            if Cover and Cover.Parent then
-                Cover:Destroy()
-            end
-            return
-        end
-
-        local FadeTween = TweenService:Create(
-            Cover,
-            TweenInfo.new(0.38, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-            { BackgroundTransparency = 1 }
-        )
-        local ShineTween = TweenService:Create(
-            Shine,
-            TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-            { BackgroundTransparency = 1 }
-        )
-
-        FadeTween:Play()
-        ShineTween:Play()
-
-        FadeTween.Completed:Once(function()
-            if Cover and Cover.Parent then
-                Cover:Destroy()
-            end
-        end)
-    end)
+    -- Efeito decorativo desativado: criar Cover + Shine para cada componente
+    -- durante a abertura gera muitas Instances/Tweens e causa picos de frame.
+    -- A animação principal da linha/janela continua normalmente.
+    return
 end
 
 function Library:FlushPendingEntrances(BaseDelay: number?)
-    local Queue = Library.PendingEntrances
-    Library.PendingEntrances = {}
-
-    for Index, Entry in ipairs(Queue) do
-        local Delay = (BaseDelay or 0) + math.min((Index - 1) * 0.025, 0.5)
-        Library:RunElementEntrance(Entry.Holder, Entry.Color, Delay)
-    end
+    -- As entradas individuais foram desativadas para evitar milhares de
+    -- Frames/Tweens simultâneos em interfaces grandes.
+    table.clear(Library.PendingEntrances)
 end
 
 function Library:RunTabEntrance(TabButtonInstance, Delay)
@@ -8600,6 +8542,8 @@ function Library:CreateWindow(WindowInfo)
             local Elapsed = 0
             local Displayed = 0
             local TotalTime = UI_CONFIG.IntroLoadingDuration
+            local UpdateAccumulator = 0
+            local UpdateInterval = 1 / 30
 
             while Elapsed < TotalTime or Displayed < 99.6 do
                 local Dt = RunService.RenderStepped:Wait()
@@ -8608,6 +8552,14 @@ function Library:CreateWindow(WindowInfo)
                 end
 
                 Elapsed += Dt
+                UpdateAccumulator += Dt
+
+                -- Limita as atualizações de texto/tamanho a 30 por segundo.
+                -- A renderização continua fluida, com bem menos trabalho de Lua/UI.
+                if UpdateAccumulator < UpdateInterval and Elapsed < TotalTime then
+                    continue
+                end
+                UpdateAccumulator = 0
 
                 local Alpha = TweenService:GetValue(
                     math.min(Elapsed / TotalTime, 1),
@@ -8616,7 +8568,6 @@ function Library:CreateWindow(WindowInfo)
                 )
                 local Target = Alpha * 100
 
-                --// Segue o alvo com amortecimento (sem trancos entre frames)
                 Displayed += (Target - Displayed) * math.min(Dt * 9, 1)
 
                 while
