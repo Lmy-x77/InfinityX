@@ -6684,8 +6684,14 @@ do
                         return
                     end
 
-                    local Scale = math.max(Library.DPIScale, 0.01)
-                    local ContentHeight = math.ceil(TabList.AbsoluteContentSize.Y / Scale)
+                    local Scale = Library.DPIScale *
+                        (Library.IsMobile and UI_CONFIG.MobileWindowScale or 1)
+
+                    Scale = math.max(Scale, 0.01)
+
+                    local ContentHeight = math.ceil(
+                        TabList.AbsoluteContentSize.Y / Scale
+                    )
 
                     -- Atualiza o tamanho do conteúdo
                     TabContainer.Size = UDim2.new(
@@ -9517,7 +9523,15 @@ SplashOverlay.Visible = false
             }
 
             function Groupbox:Resize()
-                local ContentHeight = (GroupboxList.AbsoluteContentSize.Y / Library.DPIScale) + 49
+                local Scale = Library.DPIScale *
+                    (Library.IsMobile and UI_CONFIG.MobileWindowScale or 1)
+
+                Scale = math.max(Scale, 0.01)
+
+                local ContentHeight = math.ceil(
+                    GroupboxList.AbsoluteContentSize.Y / Scale
+                ) + 49
+
                 Groupbox.ExpandedHeight = ContentHeight
 
                 if not Groupbox.Collapsed then
@@ -9834,8 +9848,14 @@ SplashOverlay.Visible = false
                             return
                         end
 
-                        local Scale = math.max(Library.DPIScale, 0.01)
-                        local ContentHeight = math.ceil(List.AbsoluteContentSize.Y / Scale)
+                        local Scale = Library.DPIScale *
+                            (Library.IsMobile and UI_CONFIG.MobileWindowScale or 1)
+
+                        Scale = math.max(Scale, 0.01)
+
+                        local ContentHeight = math.ceil(
+                            TabList.AbsoluteContentSize.Y / Scale
+                        )
 
                         Container.CanvasSize = UDim2.new(
                             0, 0,
