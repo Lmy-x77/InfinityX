@@ -197,6 +197,7 @@ local Library = {
     PendingEntrances = {},
     PendingTabEntrances = {},
     ActiveEntranceTweens = {},
+    Introing = false,
     HasShownOnce = false,
 
     Signals = {},
@@ -244,15 +245,15 @@ local UI_CONFIG = {
     MobileWindowScale = 0.90,
     MobileSplashScale = 0.85,
 
-    IntroLineDuration = 0.38,
-    IntroRevealDuration = 0.58,
+    IntroLineDuration = 0.45,
+    IntroRevealDuration = 0.7,
     IntroLogoDuration = 1.0,
     IntroLetterDelay = 0.04,
     IntroLetterDuration = 0.5,
     IntroBarShowDuration = 0.55,
-    IntroLoadingDuration = 1.6,
+    IntroLoadingDuration = 2.2,
     IntroBarHideDuration = 0.5,
-    IntroExpandDuration = 0.7,
+    IntroExpandDuration = 0.85,
     IntroBrandFadeDuration = 0.7,
 
     IntroLineHold = 0.12,
@@ -1757,7 +1758,18 @@ function Library:FlushPendingTabEntrances(BaseDelay: number?)
 end
 
 function Library:PlayElementEntrance(Groupbox, Holder: GuiObject)
-    -- Desativado: criava uma tabela + cor por elemento sem nenhum efeito visual.
+    if Library.Unloaded or not Holder then
+        return
+    end
+
+    local MatchColor = (Groupbox and Groupbox.Holder and Groupbox.Holder.BackgroundColor3)
+        or Library:GetBetterColor(Library.Scheme.BackgroundColor, 2)
+
+    if Library.HasShownOnce then
+        Library:RunElementEntrance(Holder, MatchColor, 0)
+    else
+        table.insert(Library.PendingEntrances, { Holder = Holder, Color = MatchColor })
+    end
 end
 
 --// Deprecated \\--
@@ -2643,7 +2655,7 @@ function KeyPicker:Display(PickerText)
         end
 
         Library:GiveSignal(ToggleLabel:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-            if not Picking then
+            if not Picking and not Library.Introing then
                 KeyPicker:Display()
             end
         end))
@@ -3559,7 +3571,7 @@ do
 
             local Last = TextLabel.AbsoluteSize
             TextLabel:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-                if TextLabel.AbsoluteSize == Last then
+                if Library.Introing or TextLabel.AbsoluteSize == Last then
                     return
                 end
 
@@ -7749,27 +7761,6 @@ function Library:CreateWindow(WindowInfo)
         end
     end
 
-    --// Host leve da intro: é ELE que cresce (linha -> janela), nunca a MainFrame
-    local IntroHost = New("Frame", {
-        BackgroundTransparency = 1,
-        ClipsDescendants = true,
-        Size = UDim2.fromOffset(0, 3),
-        Visible = false,
-        ZIndex = 1000,
-        Parent = ScreenGui,
-    })
-    local IntroHostScale = New("UIScale", {
-        Parent = IntroHost,
-    })
-    table.insert(
-        Library.Corners,
-        New("UICorner", {
-            CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
-            Parent = IntroHost,
-        })
-    )
-    local IntroOutline, IntroShadow = Library:AddOutline(IntroHost)
-
     local SplashOverlay = New("Frame", {
         Active = true, --// bloqueia cliques na UI enquanto a intro roda
         BackgroundColor3 = function()
@@ -7779,7 +7770,7 @@ function Library:CreateWindow(WindowInfo)
         Size = UDim2.fromScale(1, 1),
         Visible = false,
         ZIndex = 1000,
-        Parent = IntroHost,
+        Parent = MainFrame,
     })
     table.insert(
         Library.Corners,
@@ -8211,19 +8202,13 @@ function Library:CreateWindow(WindowInfo)
         FadeOut:Play()
     end
 
-    local LastPercent = -1
     local function SetProgress(Value)
         local Alpha = math.clamp(Value / 100, 0, 1)
 
         LoadingFill.Size = UDim2.fromScale(Alpha, 1)
         LoadingGlow.Size = UDim2.new(Alpha, 0, 0, 16)
         LoadingTip.Position = UDim2.fromScale(Alpha, 0.5)
-
-        local Percent = math.floor(Value + 0.5)
-        if Percent ~= LastPercent then
-            LastPercent = Percent
-            LoadingPercent.Text = Percent .. "%"
-        end
+        LoadingPercent.Text = string.format("%d%%", math.floor(Value + 0.5))
     end
 
     local function PlayWindowEntrance()
@@ -8235,10 +8220,13 @@ function Library:CreateWindow(WindowInfo)
         end
         table.clear(Library.ActiveEntranceTweens)
 
+        Library.Introing = true
+
+        --// Esconde a janela NA MESMA frame em que o Toggle a mostrou (sem piscada)
+        MainFrame.Visible = false
+
         local FinalSize = MainFrame.Size
         local FinalPosition = MainFrame.Position
-        local TabsGoal = Tabs.Position
-        local ContainerGoal = Container.Position
 
         local WindowScale = Library.DPIScale
             * (Library.IsMobile and UI_CONFIG.MobileWindowScale or 1)
@@ -8262,7 +8250,6 @@ function Library:CreateWindow(WindowInfo)
         local IntroPosition = UDim2.new(0.5, -VisualWidth / 2, 0.5, -VisualHeight / 2)
 
         local IconProperty = IsImageLogo and "ImageTransparency" or "TextTransparency"
-        local SplashColor = Library:GetBetterColor(Library.Scheme.BackgroundColor, -1)
 
         local function Play(Target, Info, Properties)
             local Tween = TweenService:Create(Target, Info, Properties)
@@ -8293,29 +8280,20 @@ function Library:CreateWindow(WindowInfo)
             )
         end
 
-        --// ESTADO INICIAL (síncrono, antes do primeiro frame) \\--
+        --// Estado inicial (síncrono, antes do primeiro frame)
+        local SplashColor = Library:GetBetterColor(Library.Scheme.BackgroundColor, -1)
 
-        --// Janela real: já "visível" mas FORA da tela, no tamanho final.
-        --// O layout pesado acontece agora, uma vez, escondido.
-        MainFrame.ClipsDescendants = false
-        MainFrame.Size = FinalSize
-        MainFrame.Position = UDim2.fromOffset(-30000, -30000)
+        MainFrame.ClipsDescendants = true
+        MainFrame.Size = UDim2.fromOffset(0, 3)
+        MainFrame.Position = UDim2.new(0.5, 0, 0.5, -1.5)
         MainFrameScale.Scale = WindowScale
+
+        MainOutline.Color = Library.Scheme.AccentColor
+        MainOutline.Transparency = 1
+        MainShadowOutline.Transparency = 1
 
         WindowTitle.TextTransparency = 1
         WindowIcon[IconProperty] = 1
-        Tabs.Position = TabsGoal - UDim2.fromOffset(18, 0)
-        Container.Position = ContainerGoal + UDim2.fromOffset(0, 14)
-
-        --// Host da intro (começa invisível, largura 0)
-        IntroHostScale.Scale = WindowScale
-        IntroHost.Size = UDim2.fromOffset(0, 3)
-        IntroHost.Position = UDim2.new(0.5, 0, 0.5, -1.5)
-        IntroHost.Visible = false
-
-        IntroOutline.Color = Library.Scheme.AccentColor
-        IntroOutline.Transparency = 1
-        IntroShadow.Transparency = 1
 
         SplashOverlay.Visible = true
         SplashOverlay.BackgroundTransparency = 0
@@ -8364,10 +8342,10 @@ function Library:CreateWindow(WindowInfo)
         SetProgress(0)
 
         task.spawn(function()
-            --// Espera o pico do layout inicial passar (3 frames estáveis seguidos)
+            --// Espera a travada do carregamento passar (3 frames estáveis seguidos)
             local Stable = 0
             local Waited = 0
-            while Stable < 3 and Waited < 2 do
+            while Stable < 3 and Waited < 1.5 do
                 local Dt = RunService.RenderStepped:Wait()
                 if Library.Unloaded then
                     return
@@ -8377,13 +8355,17 @@ function Library:CreateWindow(WindowInfo)
                 Stable = Dt < 0.04 and (Stable + 1) or 0
             end
 
-            IntroHost.Visible = true
+            --// Só agora a janela (já com 0x3 e overlay accent) aparece
+            MainFrame.Visible = Library.Toggled
 
-            --// 1) A linha cresce do centro
+            --// 1) A linha (a própria janela) cresce do centro
             local LineTween = Play(
-                IntroHost,
+                MainFrame,
                 TweenInfo.new(UI_CONFIG.IntroLineDuration, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut),
-                { Size = LineSize, Position = LinePosition }
+                {
+                    Size = LineSize,
+                    Position = LinePosition,
+                }
             )
 
             if not Await(LineTween) then
@@ -8400,21 +8382,21 @@ function Library:CreateWindow(WindowInfo)
                 Enum.EasingStyle.Quart,
                 Enum.EasingDirection.InOut
             )
-            local OpenTween = Play(IntroHost, OpenInfo, {
+            local OpenTween = Play(MainFrame, OpenInfo, {
                 Size = IntroSize,
                 Position = IntroPosition,
             })
             Play(SplashOverlay, OpenInfo, { BackgroundColor3 = SplashColor })
-            Play(IntroOutline, OpenInfo, {
+            Play(MainOutline, OpenInfo, {
                 Transparency = 0,
                 Color = Library.Scheme.OutlineColor,
             })
-            Play(IntroShadow, OpenInfo, { Transparency = 0 })
+            Play(MainShadowOutline, OpenInfo, { Transparency = 0 })
 
             if not Await(OpenTween) then
                 return
             end
-            task.wait(0.2)
+            task.wait(0.25)
 
             --// 3) Brilho + logo (gira, cresce com mola e faz fade) + anel
             local GlowInfo = TweenInfo.new(1.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
@@ -8441,12 +8423,12 @@ function Library:CreateWindow(WindowInfo)
             })
             local RingFadeTween = Play(SplashRingStroke, RingInfo, { Transparency = 1 })
 
-            task.wait(0.3)
+            task.wait(0.35)
             if Library.Unloaded then
                 return
             end
 
-            --// 4) Título letra por letra
+            --// 4) Título aparece letra por letra
             local LetterInfo = TweenInfo.new(
                 UI_CONFIG.IntroLetterDuration,
                 Enum.EasingStyle.Quint,
@@ -8484,7 +8466,7 @@ function Library:CreateWindow(WindowInfo)
                 return
             end
 
-            --// Linha de destaque + subtítulo
+            --// Linha de destaque expande + subtítulo sobe
             local DetailInfo = TweenInfo.new(0.6, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
             Play(SplashDivider, DetailInfo, {
                 Size = UDim2.fromOffset(56, 2),
@@ -8506,7 +8488,7 @@ function Library:CreateWindow(WindowInfo)
                 { Scale = 1.12 }
             )
 
-            task.wait(0.3)
+            task.wait(0.4)
             if Library.Unloaded then
                 return
             end
@@ -8544,9 +8526,9 @@ function Library:CreateWindow(WindowInfo)
             if not Await(BarTween) then
                 return
             end
-            task.wait(0.1)
+            task.wait(0.15)
 
-            --// 6) Progresso (uma curva só, atualizada a 30 Hz)
+            --// Faixas de cada etapa (peso -> % acumulada)
             local TotalWeight = 0
             for _, Stage in LoadingStages do
                 TotalWeight += Stage.Weight
@@ -8560,49 +8542,50 @@ function Library:CreateWindow(WindowInfo)
             end
 
             local StageIndex = 0
-            local Elapsed = 0
-            local Displayed = 0
             local TotalTime = UI_CONFIG.IntroLoadingDuration
-            local Accum = 0
-            local UpdateInterval = 1 / 30
 
-            while Elapsed < TotalTime or (Displayed < 99.6 and Elapsed < TotalTime + 1.5) do
-                local Dt = RunService.RenderStepped:Wait()
+            --// Fill, glow e ponta usam a MESMA curva, interpolada pela engine (sem custo por frame)
+            local BarEase = TweenInfo.new(TotalTime, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+            Play(LoadingFill, BarEase, { Size = UDim2.fromScale(1, 1) })
+            Play(LoadingGlow, BarEase, { Size = UDim2.new(1, 0, 0, 16) })
+            Play(LoadingTip, BarEase, { Position = UDim2.fromScale(1, 0.5) })
+
+            --// O Lua só acompanha a mesma curva para trocar texto e etapas
+            local StartClock = os.clock()
+            local LastPercent = -1
+
+            while true do
+                RunService.RenderStepped:Wait()
                 if Library.Unloaded then
                     return
                 end
 
-                Elapsed += Dt
-                Accum += Dt
+                local Raw = math.min((os.clock() - StartClock) / TotalTime, 1)
+                local Value = TweenService:GetValue(Raw, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut) * 100
 
-                if Accum >= UpdateInterval then
-                    local Step = Accum
-                    Accum = 0
+                while
+                    StageIndex < #LoadingStages
+                    and (StageIndex == 0 or Value >= StageEnds[StageIndex])
+                do
+                    StageIndex += 1
+                    SetStatus(LoadingStages[StageIndex].Text())
+                    PopTip()
+                end
 
-                    local Alpha = TweenService:GetValue(
-                        math.min(Elapsed / TotalTime, 1),
-                        Enum.EasingStyle.Sine,
-                        Enum.EasingDirection.InOut
-                    )
+                local Percent = math.floor(Value + 0.5)
+                if Percent ~= LastPercent then
+                    LastPercent = Percent
+                    LoadingPercent.Text = Percent .. "%"
+                end
 
-                    Displayed += (Alpha * 100 - Displayed) * math.min(Step * 9, 1)
-
-                    while
-                        StageIndex < #LoadingStages
-                        and (StageIndex == 0 or Displayed >= StageEnds[StageIndex])
-                    do
-                        StageIndex += 1
-                        SetStatus(LoadingStages[StageIndex].Text())
-                        PopTip()
-                    end
-
-                    SetProgress(Displayed)
+                if Raw >= 1 then
+                    break
                 end
             end
 
             SetProgress(100)
             PopTip()
-            task.wait(0.3)
+            task.wait(0.35)
             if Library.Unloaded then
                 return
             end
@@ -8646,34 +8629,39 @@ function Library:CreateWindow(WindowInfo)
             end
             LoadingTrack.Visible = false
 
-            --// 8) O host expande até o tamanho final (só o splash é recalculado)
+            --// 8) Janela expande até o Size final
             local ExpandTween = Play(
-                IntroHost,
+                MainFrame,
                 TweenInfo.new(
                     UI_CONFIG.IntroExpandDuration,
                     Enum.EasingStyle.Quart,
                     Enum.EasingDirection.InOut
                 ),
-                { Size = FinalSize, Position = FinalPosition }
+                {
+                    Size = FinalSize,
+                    Position = FinalPosition,
+                }
             )
 
             if not Await(ExpandTween) then
                 return
             end
+            task.wait(0.2)
+
+            --// 9) Revelação: a logo voa até o ícone do header e a interface aparece
             BreathTween:Cancel()
 
-            --// 9) Entrega: a janela real entra exatamente embaixo do host
-            MainFrame.Position = FinalPosition
-            RunService.RenderStepped:Wait()
-            if Library.Unloaded then
-                return
-            end
+            local TabsGoal = Tabs.Position
+            local ContainerGoal = Container.Position
+            Tabs.Position = TabsGoal - UDim2.fromOffset(18, 0)
+            Container.Position = ContainerGoal + UDim2.fromOffset(0, 14)
 
-            Library:FlushPendingTabEntrances(0.1)
-            Library:FlushPendingEntrances(0)
+            --// Covers criados AGORA (ainda escondidos pelo overlay) -> sem piscada
+            Library:FlushPendingTabEntrances(0.15)
+            Library:FlushPendingEntrances(0.3)
 
             --// Para onde a logo vai (centro do ícone do header)
-            local TotalScale = math.max(WindowScale * ContentScale, 0.01)
+            local TotalScale = math.max(MainFrameScale.Scale * ContentScale, 0.01)
             local IconCenter = WindowIcon.AbsolutePosition + WindowIcon.AbsoluteSize / 2
             local LogoCenter = SplashLogo.AbsolutePosition + SplashLogo.AbsoluteSize / 2
             local Delta = (IconCenter - LogoCenter) / TotalScale
@@ -8711,8 +8699,6 @@ function Library:CreateWindow(WindowInfo)
                 FlyGoal
             )
             local OverlayFade = Play(SplashOverlay, FadeInfo, { BackgroundTransparency = 1 })
-            Play(IntroOutline, FadeInfo, { Transparency = 1 })
-            Play(IntroShadow, FadeInfo, { Transparency = 1 })
 
             for _, Letter in TitleLetters do
                 Play(Letter, FadeInfo, { TextTransparency = 1 })
@@ -8744,12 +8730,51 @@ function Library:CreateWindow(WindowInfo)
                 return
             end
 
-            --// A logo "pousa" no ícone real e o host é removido
+            --// A logo "pousa" no ícone real do header
             WindowIcon[IconProperty] = 0
-            IntroHost:Destroy()
+            SplashLogo[IconProperty] = 1
 
-            --// Ajuste final dos tabboxes, espalhado em vários frames (sem pico)
+            SplashOverlay.Visible = false
+            SplashOverlay.BackgroundTransparency = 0
+            SplashOverlay.BackgroundColor3 = SplashColor
+            MainFrame.ClipsDescendants = false
+
+            Library.Introing = false
+
             task.defer(function()
+                --// Recalcula o que foi pulado durante a animação, espalhado em vários frames
+                local Count = 0
+
+                for _, Label in pairs(Labels) do
+                    if Library.Unloaded then
+                        return
+                    end
+
+                    if typeof(Label) == "table" and Label.DoesWrap and Label.SetText then
+                        Label:SetText(Label.Text)
+
+                        Count += 1
+                        if Count % 4 == 0 then
+                            task.wait()
+                        end
+                    end
+                end
+
+                for _, Option in pairs(Options) do
+                    if Library.Unloaded then
+                        return
+                    end
+
+                    if typeof(Option) == "table" and Option.Type == "KeyPicker" then
+                        Option:Display()
+
+                        Count += 1
+                        if Count % 4 == 0 then
+                            task.wait()
+                        end
+                    end
+                end
+
                 for _, T in pairs(Library.Tabs) do
                     if Library.Unloaded then
                         return
@@ -8759,8 +8784,6 @@ function Library:CreateWindow(WindowInfo)
                         for _, TB in pairs(T.Tabboxes or {}) do
                             if TB.ForceResize then
                                 TB:ForceResize()
-                            elseif TB.ActiveTab and TB.ActiveTab.Resize then
-                                TB.ActiveTab:Resize()
                             end
                         end
 
@@ -8768,8 +8791,6 @@ function Library:CreateWindow(WindowInfo)
                             for _, NTB in ipairs(GB.NestedTabboxes or {}) do
                                 if NTB.ForceResize then
                                     NTB:ForceResize()
-                                elseif NTB.ActiveTab and NTB.ActiveTab.Resize then
-                                    NTB.ActiveTab:Resize()
                                 end
                             end
                             if GB.Resize then
