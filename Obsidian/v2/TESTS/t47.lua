@@ -197,6 +197,7 @@ local Library = {
     PendingEntrances = {},
     PendingTabEntrances = {},
     ActiveEntranceTweens = {},
+    Introing = false,
     HasShownOnce = false,
 
     Signals = {},
@@ -244,15 +245,15 @@ local UI_CONFIG = {
     MobileWindowScale = 0.90,
     MobileSplashScale = 0.85,
 
-    IntroLineDuration = 0.38,
-    IntroRevealDuration = 0.58,
+    IntroLineDuration = 0.45,
+    IntroRevealDuration = 0.7,
     IntroLogoDuration = 1.0,
     IntroLetterDelay = 0.04,
     IntroLetterDuration = 0.5,
     IntroBarShowDuration = 0.55,
-    IntroLoadingDuration = 1.6,
+    IntroLoadingDuration = 2.2,
     IntroBarHideDuration = 0.5,
-    IntroExpandDuration = 0.7,
+    IntroExpandDuration = 0.85,
     IntroBrandFadeDuration = 0.7,
 
     IntroLineHold = 0.12,
@@ -2654,7 +2655,7 @@ function KeyPicker:Display(PickerText)
         end
 
         Library:GiveSignal(ToggleLabel:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-            if not Picking then
+            if not Picking and not Library.Introing then
                 KeyPicker:Display()
             end
         end))
@@ -3570,7 +3571,7 @@ do
 
             local Last = TextLabel.AbsoluteSize
             TextLabel:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-                if TextLabel.AbsoluteSize == Last then
+                if Library.Introing or TextLabel.AbsoluteSize == Last then
                     return
                 end
 
@@ -8219,6 +8220,8 @@ function Library:CreateWindow(WindowInfo)
         end
         table.clear(Library.ActiveEntranceTweens)
 
+        Library.Introing = true
+
         --// Esconde a janela NA MESMA frame em que o Toggle a mostrou (sem piscada)
         MainFrame.Visible = false
 
@@ -8539,47 +8542,45 @@ function Library:CreateWindow(WindowInfo)
             end
 
             local StageIndex = 0
-            local Elapsed = 0
-            local Displayed = 0
             local TotalTime = UI_CONFIG.IntroLoadingDuration
-            local UpdateAccumulator = 0
-            local UpdateInterval = 1 / 30
 
-            while Elapsed < TotalTime or Displayed < 99.6 do
-                local Dt = RunService.RenderStepped:Wait()
+            --// Fill, glow e ponta usam a MESMA curva, interpolada pela engine (sem custo por frame)
+            local BarEase = TweenInfo.new(TotalTime, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+            Play(LoadingFill, BarEase, { Size = UDim2.fromScale(1, 1) })
+            Play(LoadingGlow, BarEase, { Size = UDim2.new(1, 0, 0, 16) })
+            Play(LoadingTip, BarEase, { Position = UDim2.fromScale(1, 0.5) })
+
+            --// O Lua só acompanha a mesma curva para trocar texto e etapas
+            local StartClock = os.clock()
+            local LastPercent = -1
+
+            while true do
+                RunService.RenderStepped:Wait()
                 if Library.Unloaded then
                     return
                 end
 
-                Elapsed += Dt
-                UpdateAccumulator += Dt
-
-                -- Limita as atualizações de texto/tamanho a 30 por segundo.
-                -- A renderização continua fluida, com bem menos trabalho de Lua/UI.
-                if UpdateAccumulator < UpdateInterval and Elapsed < TotalTime then
-                    continue
-                end
-                UpdateAccumulator = 0
-
-                local Alpha = TweenService:GetValue(
-                    math.min(Elapsed / TotalTime, 1),
-                    Enum.EasingStyle.Sine,
-                    Enum.EasingDirection.InOut
-                )
-                local Target = Alpha * 100
-
-                Displayed += (Target - Displayed) * math.min(Dt * 9, 1)
+                local Raw = math.min((os.clock() - StartClock) / TotalTime, 1)
+                local Value = TweenService:GetValue(Raw, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut) * 100
 
                 while
                     StageIndex < #LoadingStages
-                    and (StageIndex == 0 or Displayed >= StageEnds[StageIndex])
+                    and (StageIndex == 0 or Value >= StageEnds[StageIndex])
                 do
                     StageIndex += 1
                     SetStatus(LoadingStages[StageIndex].Text())
                     PopTip()
                 end
 
-                SetProgress(Displayed)
+                local Percent = math.floor(Value + 0.5)
+                if Percent ~= LastPercent then
+                    LastPercent = Percent
+                    LoadingPercent.Text = Percent .. "%"
+                end
+
+                if Raw >= 1 then
+                    break
+                end
             end
 
             SetProgress(100)
@@ -8738,18 +8739,51 @@ function Library:CreateWindow(WindowInfo)
             SplashOverlay.BackgroundColor3 = SplashColor
             MainFrame.ClipsDescendants = false
 
+            Library.Introing = false
+
             task.defer(function()
-                if Library.Unloaded then
-                    return
+                --// Recalcula o que foi pulado durante a animação, espalhado em vários frames
+                local Count = 0
+
+                for _, Label in pairs(Labels) do
+                    if Library.Unloaded then
+                        return
+                    end
+
+                    if typeof(Label) == "table" and Label.DoesWrap and Label.SetText then
+                        Label:SetText(Label.Text)
+
+                        Count += 1
+                        if Count % 4 == 0 then
+                            task.wait()
+                        end
+                    end
+                end
+
+                for _, Option in pairs(Options) do
+                    if Library.Unloaded then
+                        return
+                    end
+
+                    if typeof(Option) == "table" and Option.Type == "KeyPicker" then
+                        Option:Display()
+
+                        Count += 1
+                        if Count % 4 == 0 then
+                            task.wait()
+                        end
+                    end
                 end
 
                 for _, T in pairs(Library.Tabs) do
+                    if Library.Unloaded then
+                        return
+                    end
+
                     if typeof(T) == "table" then
                         for _, TB in pairs(T.Tabboxes or {}) do
                             if TB.ForceResize then
                                 TB:ForceResize()
-                            elseif TB.ActiveTab and TB.ActiveTab.Resize then
-                                TB.ActiveTab:Resize()
                             end
                         end
 
@@ -8757,8 +8791,6 @@ function Library:CreateWindow(WindowInfo)
                             for _, NTB in ipairs(GB.NestedTabboxes or {}) do
                                 if NTB.ForceResize then
                                     NTB:ForceResize()
-                                elseif NTB.ActiveTab and NTB.ActiveTab.Resize then
-                                    NTB.ActiveTab:Resize()
                                 end
                             end
                             if GB.Resize then
@@ -8770,6 +8802,8 @@ function Library:CreateWindow(WindowInfo)
                             T:RefreshSides()
                         end
                     end
+
+                    task.wait()
                 end
             end)
         end)
