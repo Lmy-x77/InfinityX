@@ -7173,7 +7173,7 @@ function Library:CreateWindow(WindowInfo)
     local FooterHeight = 20
     local FooterReserve = FooterHeight
 
-    local IsDefaultSearchbarSize = WindowInfo.SearchbarSize == UDim2.fromScale(1, 1)
+    local IsDefaultSearchbarSize = false
     local MainFrame
     local DividerLine
     local TitleHolder
@@ -7482,95 +7482,597 @@ function Library:CreateWindow(WindowInfo)
             HeaderIconButtons[IconName] = { Button = HBtn, Icon = HIcon }
         end
 
-        -- Search: alterna a searchbar existente
-        -- Search: popup flutuante, não sobrepõe nada, tema da UI
-        local SearchMenu = Library:AddContextMenu(
-            HeaderIconButtons["search"].Button,
-            UDim2.fromOffset(260, 40),
-            { -260 + NavigationConfig.HeaderButtonSize, NavigationConfig.HeaderButtonSize + 6 },
-            nil,
-            function(Active)
-                if Active then
-                    task.defer(function()
-                        SearchBox:CaptureFocus()
-                    end)
-                end
-            end
+        --// Search palette \\--
+        local PaletteOpen = false
+        local PaletteToken = 0
+        local PaletteItems = {}
+        local PaletteRows = {}
+        local PaletteSelected = 0
+        local RowHeight, RowGap = 40, 2
+
+        local KindIcons = {
+            Tab = "layout-dashboard",
+            Section = "box",
+            Toggle = "toggle-right",
+            Button = "mouse-pointer-click",
+            Slider = "sliders-horizontal",
+            Dropdown = "chevrons-up-down",
+            Input = "text-cursor-input",
+            Label = "type",
+        }
+
+        local PaletteOverlay = New("TextButton", {
+            Active = true,
+            BackgroundColor3 = "DarkColor",
+            BackgroundTransparency = 1,
+            Size = UDim2.fromScale(1, 1),
+            Text = "",
+            Visible = false,
+            ZIndex = 8000,
+            Parent = MainFrame,
+        })
+        table.insert(
+            Library.Corners,
+            New("UICorner", {
+                CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
+                Parent = PaletteOverlay,
+            })
         )
-        New("UIPadding", {
-            PaddingBottom = UDim.new(0, 6),
-            PaddingLeft = UDim.new(0, 6),
-            PaddingRight = UDim.new(0, 6),
-            PaddingTop = UDim.new(0, 6),
-            Parent = SearchMenu.Menu,
+
+        local PalettePanel = New("CanvasGroup", {
+            Active = true,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            BackgroundColor3 = "BackgroundColor",
+            GroupTransparency = 1,
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromScale(0.86, 0.9),
+            Parent = PaletteOverlay,
+        })
+        New("UISizeConstraint", {
+            MaxSize = Vector2.new(440, 340),
+            Parent = PalettePanel,
+        })
+        table.insert(
+            Library.Corners,
+            New("UICorner", {
+                CornerRadius = UDim.new(0, WindowInfo.CornerRadius),
+                Parent = PalettePanel,
+            })
+        )
+        Library:AddOutline(PalettePanel)
+        local PaletteScale = New("UIScale", {
+            Scale = 0.94,
+            Parent = PalettePanel,
         })
 
-        local SearchBoxWrapper = New("Frame", {
-            BackgroundColor3 = "BackgroundColor",
-            BorderColor3 = "OutlineColor",
-            BorderSizePixel = 1,
-            Size = UDim2.fromScale(1, 1),
-            Parent = SearchMenu.Menu,
+        New("TextLabel", {
+            BackgroundTransparency = 1,
+            Position = UDim2.fromOffset(18, 14),
+            Size = UDim2.new(1, -36, 0, 18),
+            Text = "Search",
+            TextSize = 15,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Parent = PalettePanel,
+        })
+
+        local InputWrapper = New("Frame", {
+            BackgroundColor3 = "MainColor",
+            Position = UDim2.fromOffset(18, 44),
+            Size = UDim2.new(1, -36, 0, 38),
+            Parent = PalettePanel,
         })
         table.insert(
             Library.Corners,
             New("UICorner", {
                 CornerRadius = UDim.new(0, 6),
-                Parent = SearchBoxWrapper,
+                Parent = InputWrapper,
             })
         )
+        local InputStroke = New("UIStroke", {
+            Color = "OutlineColor",
+            Parent = InputWrapper,
+        })
 
-        local SearchIcon = Library:GetIcon("search")
-        if SearchIcon then
+        local PaletteSearchIcon = Library:GetIcon("search")
+        if PaletteSearchIcon then
             New("ImageLabel", {
                 AnchorPoint = Vector2.new(0, 0.5),
-                Image = SearchIcon.Url,
+                Image = PaletteSearchIcon.Url,
                 ImageColor3 = "FontColor",
-                ImageRectOffset = SearchIcon.ImageRectOffset,
-                ImageRectSize = SearchIcon.ImageRectSize,
+                ImageRectOffset = PaletteSearchIcon.ImageRectOffset,
+                ImageRectSize = PaletteSearchIcon.ImageRectSize,
                 ImageTransparency = 0.5,
-                Position = UDim2.new(0, 8, 0.5, 0),
-                Size = UDim2.fromOffset(14, 14),
-                Parent = SearchBoxWrapper,
+                Position = UDim2.new(0, 12, 0.5, 0),
+                Size = UDim2.fromOffset(15, 15),
+                Parent = InputWrapper,
             })
         end
 
         SearchBox = New("TextBox", {
             BackgroundTransparency = 1,
-            PlaceholderText = "Search...",
+            ClearTextOnFocus = false,
+            PlaceholderText = "Type to search...",
             Size = UDim2.fromScale(1, 1),
             TextSize = 14,
             TextXAlignment = Enum.TextXAlignment.Left,
-            Parent = SearchBoxWrapper,
+            Parent = InputWrapper,
         })
         New("UIPadding", {
-            PaddingLeft = UDim.new(0, 30),
-            PaddingRight = UDim.new(0, 26),
+            PaddingLeft = UDim.new(0, 36),
+            PaddingRight = UDim.new(0, 12),
             Parent = SearchBox,
         })
 
-        local ClearIcon = Library:GetIcon("x")
-        SearchClearButton = New("ImageButton", {
-            AnchorPoint = Vector2.new(1, 0.5),
+        local ResultsScroll = New("ScrollingFrame", {
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
             BackgroundTransparency = 1,
-            Image = ClearIcon and ClearIcon.Url or "",
-            ImageColor3 = "FontColor",
-            ImageRectOffset = ClearIcon and ClearIcon.ImageRectOffset or Vector2.zero,
-            ImageRectSize = ClearIcon and ClearIcon.ImageRectSize or Vector2.zero,
-            ImageTransparency = 0.5,
-            Position = UDim2.new(1, -8, 0.5, 0),
-            Size = UDim2.fromOffset(12, 12),
-            Visible = false,
-            Parent = SearchBox,
+            CanvasSize = UDim2.fromScale(0, 0),
+            Position = UDim2.fromOffset(12, 94),
+            ScrollBarImageColor3 = "OutlineColor",
+            ScrollBarThickness = 2,
+            Size = UDim2.new(1, -24, 1, -128),
+            Parent = PalettePanel,
         })
-        SearchClearButton.MouseButton1Click:Connect(function()
+        New("UIListLayout", {
+            Padding = UDim.new(0, RowGap),
+            Parent = ResultsScroll,
+        })
+        New("UIPadding", {
+            PaddingBottom = UDim.new(0, 4),
+            PaddingRight = UDim.new(0, 4),
+            PaddingTop = UDim.new(0, 4),
+            Parent = ResultsScroll,
+        })
+
+        local EmptyLabel = New("TextLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            BackgroundTransparency = 1,
+            Position = UDim2.new(0.5, 0, 0.5, -8),
+            RichText = false,
+            Size = UDim2.new(1, -36, 0, 20),
+            Text = "Find any tab, section or setting",
+            TextSize = 13,
+            TextTransparency = 0.45,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Parent = PalettePanel,
+        })
+
+        New("TextLabel", {
+            AnchorPoint = Vector2.new(0, 1),
+            BackgroundTransparency = 1,
+            Position = UDim2.new(0, 18, 1, -10),
+            Size = UDim2.new(1, -36, 0, 16),
+            Text = "↑ ↓  choose      Enter  open      Esc  close",
+            TextSize = 12,
+            TextTransparency = 0.5,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Visible = not Library.IsMobile,
+            Parent = PalettePanel,
+        })
+
+        --// Coleta tudo que pode ser pesquisado
+        local function CollectItems()
+            local Items = {}
+
+            for TabName, Tab in Library.Tabs do
+                if typeof(Tab) ~= "table" or Tab.IsKeyTab or not Tab.Groupboxes then
+                    continue
+                end
+
+                table.insert(Items, { Kind = "Tab", Rank = 0, Title = TabName, Path = "Tab", Tab = Tab })
+
+                local function AddBox(Box, Groupbox, SubTab, Path)
+                    for _, Element in Box.Elements or {} do
+                        if typeof(Element.Text) == "string" and Element.Text ~= "" and Element.Holder then
+                            table.insert(Items, {
+                                Kind = Element.Type or "Item",
+                                Rank = 2,
+                                Title = Element.Text,
+                                Path = Path,
+                                Tab = Tab,
+                                Groupbox = Groupbox,
+                                SubTab = SubTab,
+                                Element = Element,
+                            })
+                        end
+                    end
+
+                    for _, Dep in Box.DependencyBoxes or {} do
+                        AddBox(Dep, Groupbox, SubTab, Path)
+                    end
+                end
+
+                for GroupName, Groupbox in Tab.Groupboxes do
+                    local Path = TabName .. " > " .. GroupName
+
+                    table.insert(Items, {
+                        Kind = "Section",
+                        Rank = 1,
+                        Title = GroupName,
+                        Path = TabName,
+                        Tab = Tab,
+                        Groupbox = Groupbox,
+                    })
+
+                    AddBox(Groupbox, Groupbox, nil, Path)
+
+                    for _, Tabbox in Groupbox.NestedTabboxes or {} do
+                        for SubName, SubTab in Tabbox.Tabs do
+                            AddBox(SubTab, Groupbox, SubTab, Path .. " > " .. SubName)
+                        end
+                    end
+                end
+            end
+
+            return Items
+        end
+
+        local function SetSelected(Index, ScrollToRow)
+            local Old = PaletteRows[PaletteSelected]
+            if Old then
+                TweenService:Create(Old.Button, Library.TweenInfo, { BackgroundTransparency = 1 }):Play()
+                TweenService:Create(Old.Bar, Library.TweenInfo, { BackgroundTransparency = 1 }):Play()
+            end
+
+            PaletteSelected = Index
+
+            local Row = PaletteRows[Index]
+            if not Row then
+                return
+            end
+
+            TweenService:Create(Row.Button, Library.TweenInfo, { BackgroundTransparency = 0.88 }):Play()
+            TweenService:Create(Row.Bar, Library.TweenInfo, { BackgroundTransparency = 0 }):Play()
+
+            if ScrollToRow then
+                local Scale = math.max(MainFrameScale.Scale, 0.01)
+                local RowTop = 4 + (Index - 1) * (RowHeight + RowGap)
+                local RowBottom = RowTop + RowHeight
+                local ViewHeight = ResultsScroll.AbsoluteSize.Y / Scale
+                local Current = ResultsScroll.CanvasPosition.Y
+
+                if RowTop < Current then
+                    ResultsScroll.CanvasPosition = Vector2.new(0, math.max(RowTop - 4, 0))
+                elseif RowBottom > Current + ViewHeight then
+                    ResultsScroll.CanvasPosition = Vector2.new(0, RowBottom - ViewHeight + 4)
+                end
+            end
+        end
+
+        local GoTo
+
+        local function Render(Query)
+            for _, Row in PaletteRows do
+                Row.Button:Destroy()
+            end
+            table.clear(PaletteRows)
+            PaletteSelected = 0
+            ResultsScroll.CanvasPosition = Vector2.zero
+
+            local Q = Trim(Query):lower()
+            local Results = {}
+
+            if Q ~= "" then
+                for _, Item in PaletteItems do
+                    local Title = Item.Title:lower()
+                    local Pos = Title:find(Q, 1, true)
+                    local Score
+
+                    if Pos then
+                        Score = (Title == Q and 0) or (Pos == 1 and 1) or 2
+                    elseif Item.Kind ~= "Tab" and Item.Path:lower():find(Q, 1, true) then
+                        Score = 3
+                    end
+
+                    if Score then
+                        Item.Score = Score
+                        table.insert(Results, Item)
+                    end
+                end
+
+                table.sort(Results, function(A, B)
+                    if A.Score ~= B.Score then
+                        return A.Score < B.Score
+                    end
+                    if A.Rank ~= B.Rank then
+                        return A.Rank < B.Rank
+                    end
+                    return A.Title:lower() < B.Title:lower()
+                end)
+            end
+
+            for Index, Item in ipairs(Results) do
+                if Index > 40 then
+                    break
+                end
+
+                local Button = New("TextButton", {
+                    BackgroundColor3 = "AccentColor",
+                    BackgroundTransparency = 1,
+                    LayoutOrder = Index,
+                    Size = UDim2.new(1, 0, 0, RowHeight),
+                    Text = "",
+                    Parent = ResultsScroll,
+                })
+                table.insert(
+                    Library.Corners,
+                    New("UICorner", { CornerRadius = UDim.new(0, 6), Parent = Button })
+                )
+
+                local Bar = New("Frame", {
+                    AnchorPoint = Vector2.new(0, 0.5),
+                    BackgroundColor3 = "AccentColor",
+                    BackgroundTransparency = 1,
+                    Position = UDim2.fromScale(0, 0.5),
+                    Size = UDim2.fromOffset(3, 18),
+                    Parent = Button,
+                })
+                New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = Bar })
+
+                local Icon = KindIcons[Item.Kind] and Library:GetIcon(KindIcons[Item.Kind])
+                if Icon then
+                    New("ImageLabel", {
+                        AnchorPoint = Vector2.new(0, 0.5),
+                        Image = Icon.Url,
+                        ImageColor3 = "AccentColor",
+                        ImageRectOffset = Icon.ImageRectOffset,
+                        ImageRectSize = Icon.ImageRectSize,
+                        ImageTransparency = 0.15,
+                        Position = UDim2.new(0, 12, 0.5, 0),
+                        Size = UDim2.fromOffset(16, 16),
+                        Parent = Button,
+                    })
+                end
+
+                New("TextLabel", {
+                    BackgroundTransparency = 1,
+                    Position = UDim2.fromOffset(38, 5),
+                    RichText = false,
+                    Size = UDim2.new(1, -120, 0, 16),
+                    Text = Item.Title,
+                    TextSize = 14,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                    Parent = Button,
+                })
+                New("TextLabel", {
+                    BackgroundTransparency = 1,
+                    Position = UDim2.fromOffset(38, 21),
+                    RichText = false,
+                    Size = UDim2.new(1, -120, 0, 14),
+                    Text = Item.Path,
+                    TextSize = 12,
+                    TextTransparency = 0.5,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                    Parent = Button,
+                })
+                New("TextLabel", {
+                    AnchorPoint = Vector2.new(1, 0.5),
+                    BackgroundTransparency = 1,
+                    Position = UDim2.new(1, -12, 0.5, 0),
+                    Size = UDim2.fromOffset(70, 14),
+                    Text = Item.Kind,
+                    TextSize = 12,
+                    TextTransparency = 0.55,
+                    TextXAlignment = Enum.TextXAlignment.Right,
+                    Parent = Button,
+                })
+
+                PaletteRows[Index] = { Button = Button, Bar = Bar, Item = Item }
+
+                Button.MouseEnter:Connect(function()
+                    if PaletteSelected ~= Index then
+                        SetSelected(Index, false)
+                    end
+                end)
+                Button.MouseButton1Click:Connect(function()
+                    GoTo(Item)
+                end)
+            end
+
+            if Q == "" then
+                EmptyLabel.Text = "Find any tab, section or setting"
+                EmptyLabel.Visible = true
+            elseif #Results == 0 then
+                EmptyLabel.Text = "No results for " .. Query
+                EmptyLabel.Visible = true
+            else
+                EmptyLabel.Visible = false
+                SetSelected(1, false)
+            end
+        end
+
+        local function ClosePalette()
+            if not PaletteOpen then
+                return
+            end
+
+            PaletteOpen = false
+            PaletteToken += 1
+            local Token = PaletteToken
+
+            SearchBox:ReleaseFocus()
+
+            local OutInfo = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+            TweenService:Create(PaletteOverlay, OutInfo, { BackgroundTransparency = 1 }):Play()
+            TweenService:Create(PalettePanel, OutInfo, {
+                GroupTransparency = 1,
+                Position = UDim2.new(0.5, 0, 0.5, 10),
+            }):Play()
+            TweenService:Create(PaletteScale, OutInfo, { Scale = 0.96 }):Play()
+
+            task.delay(0.2, function()
+                if Token == PaletteToken and not PaletteOpen then
+                    PaletteOverlay.Visible = false
+                end
+            end)
+        end
+
+        local function PlayGlow(Target)
+            local Scale = math.max(MainFrameScale.Scale, 0.01)
+            local Pos = (Target.AbsolutePosition - MainFrame.AbsolutePosition) / Scale
+            local Size = Target.AbsoluteSize / Scale
+            local Pad = 5
+
+            local Glow = New("Frame", {
+                BackgroundColor3 = "AccentColor",
+                BackgroundTransparency = 1,
+                Position = UDim2.fromOffset(Pos.X - Pad, Pos.Y - Pad),
+                Size = UDim2.fromOffset(Size.X + Pad * 2, Size.Y + Pad * 2),
+                ZIndex = 7000,
+                Parent = MainFrame,
+            })
+            New("UICorner", { CornerRadius = UDim.new(0, 7), Parent = Glow })
+            local GlowStroke = New("UIStroke", {
+                Color = "AccentColor",
+                Thickness = 1.5,
+                Transparency = 1,
+                Parent = Glow,
+            })
+
+            --// Vai e volta, duas vezes = pulso rápido
+            local PulseInfo = TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 1, true)
+            TweenService:Create(Glow, PulseInfo, { BackgroundTransparency = 0.72 }):Play()
+            TweenService:Create(GlowStroke, PulseInfo, { Transparency = 0.05 }):Play()
+
+            task.delay(1.3, function()
+                if Glow then
+                    Glow:Destroy()
+                end
+            end)
+        end
+
+        GoTo = function(Item)
+            ClosePalette()
+
+            task.spawn(function()
+                local Tab = Item.Tab
+                local Groupbox = Item.Groupbox
+
+                if Library.ActiveTab ~= Tab then
+                    Tab:Show()
+                end
+                if Groupbox and Groupbox.Collapsed then
+                    Groupbox:SetCollapsed(false)
+                end
+                if Item.SubTab and Item.SubTab.Show then
+                    Item.SubTab:Show()
+                end
+
+                local Target = (Item.Element and Item.Element.Holder) or (Groupbox and Groupbox.Holder)
+                if not Target then
+                    return
+                end
+
+                task.wait(0.35)
+                if Library.Unloaded or Library.ActiveTab ~= Tab or not Target.Parent then
+                    return
+                end
+
+                local Scroll = Tab.ScrollFrame
+                if Scroll then
+                    local Scale = math.max(MainFrameScale.Scale, 0.01)
+                    local Delta = (Target.AbsolutePosition.Y - Scroll.AbsolutePosition.Y) / Scale
+                    local Wanted = math.max(
+                        Scroll.CanvasPosition.Y + Delta - (Scroll.AbsoluteSize.Y / Scale) * 0.3,
+                        0
+                    )
+
+                    local ScrollTween = TweenService:Create(
+                        Scroll,
+                        TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+                        { CanvasPosition = Vector2.new(0, Wanted) }
+                    )
+                    ScrollTween:Play()
+                    ScrollTween.Completed:Wait()
+                end
+
+                if Library.Unloaded or not Target.Parent or Target.AbsoluteSize.Y <= 0 then
+                    return
+                end
+
+                PlayGlow(Target)
+            end)
+        end
+
+        local function OpenPalette()
+            if PaletteOpen or Library.Introing or Library.ActiveDialog then
+                return
+            end
+
+            PaletteOpen = true
+            PaletteToken += 1
+
+            PaletteItems = CollectItems()
             SearchBox.Text = ""
-            SearchBox:CaptureFocus()
+            Render("")
+
+            PaletteOverlay.Visible = true
+            PaletteOverlay.BackgroundTransparency = 1
+            PalettePanel.GroupTransparency = 1
+            PalettePanel.Position = UDim2.new(0.5, 0, 0.5, 14)
+            PaletteScale.Scale = 0.94
+
+            TweenService:Create(
+                PaletteOverlay,
+                TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                { BackgroundTransparency = 0.45 }
+            ):Play()
+            TweenService:Create(
+                PalettePanel,
+                TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+                { GroupTransparency = 0, Position = UDim2.fromScale(0.5, 0.5) }
+            ):Play()
+            TweenService:Create(
+                PaletteScale,
+                TweenInfo.new(0.38, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+                { Scale = 1 }
+            ):Play()
+
+            task.defer(function()
+                if PaletteOpen then
+                    SearchBox:CaptureFocus()
+                end
+            end)
+        end
+
+        SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
+            if PaletteOpen then
+                Render(SearchBox.Text)
+            end
+        end)
+        SearchBox.Focused:Connect(function()
+            TweenService:Create(InputStroke, Library.TweenInfo, { Color = Library.Scheme.AccentColor }):Play()
+        end)
+        SearchBox.FocusLost:Connect(function(Enter)
+            TweenService:Create(InputStroke, Library.TweenInfo, { Color = Library.Scheme.OutlineColor }):Play()
+
+            if Enter and PaletteOpen then
+                local Row = PaletteRows[PaletteSelected]
+                if Row then
+                    GoTo(Row.Item)
+                end
+            end
         end)
 
-        HeaderIconButtons["search"].Button.MouseButton1Click:Connect(function()
-            SearchMenu:Toggle()
-        end)
+        PaletteOverlay.MouseButton1Click:Connect(ClosePalette)
+
+        Library:GiveSignal(UserInputService.InputBegan:Connect(function(Input: InputObject)
+            if not PaletteOpen or not Library.Toggled then
+                return
+            end
+
+            local Key = Input.KeyCode
+            if Key == Enum.KeyCode.Escape then
+                ClosePalette()
+            elseif (Key == Enum.KeyCode.Down or Key == Enum.KeyCode.Up) and #PaletteRows > 0 then
+                local Direction = Key == Enum.KeyCode.Down and 1 or -1
+                SetSelected(((PaletteSelected - 1 + Direction) % #PaletteRows) + 1, true)
+            end
+        end))
+
+        HeaderIconButtons["search"].Button.MouseButton1Click:Connect(OpenPalette)
 
         -- Minimize: esconde a janela mantendo o estado
         HeaderIconButtons["minus"].Button.MouseButton1Click:Connect(function()
@@ -10421,18 +10923,20 @@ function Library:CreateWindow(WindowInfo)
             Visible = true,
             Parent = MainFrame,
         })
-        TweenService:Create(DialogOverlay, Library.TweenInfo, {
-            BackgroundTransparency = 0.5,
-        }):Play()
+        TweenService:Create(
+            DialogOverlay,
+            TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            { BackgroundTransparency = 0.45 }
+        ):Play()
 
-        DialogFrame = New("TextButton", {
+        DialogFrame = New("CanvasGroup", {
+            Active = true,
             AnchorPoint = Vector2.new(0.5, 0.5),
             BackgroundColor3 = "BackgroundColor",
-            Position = UDim2.fromScale(0.5, 0.5),
+            GroupTransparency = 1,
+            Position = UDim2.new(0.5, 0, 0.5, 26),
             Size = UDim2.fromOffset(300, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            Text = "",
-            AutoButtonColor = false,
             ZIndex = 9001,
             Parent = DialogOverlay,
         })
@@ -10453,12 +10957,24 @@ function Library:CreateWindow(WindowInfo)
             Parent = DialogFrame,
         })
         local DialogScale = New("UIScale", {
-            Scale = 0.95,
+            Scale = 0.9,
             Parent = DialogFrame,
         })
-        TweenService:Create(DialogScale, Library.TweenInfo, {
-            Scale = 1
-        }):Play()
+        TweenService:Create(
+            DialogScale,
+            TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+            { Scale = 1 }
+        ):Play()
+        TweenService:Create(
+            DialogFrame,
+            TweenInfo.new(0.4, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+            { Position = UDim2.fromScale(0.5, 0.5) }
+        ):Play()
+        TweenService:Create(
+            DialogFrame,
+            TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            { GroupTransparency = 0 }
+        ):Play()
         local _InnerPadding = New("UIPadding", {
             PaddingBottom = UDim.new(0, 15),
             PaddingLeft = UDim.new(0, 15),
@@ -10705,12 +11221,22 @@ function Library:CreateWindow(WindowInfo)
                 MainFrameSizeConn = nil
             end
 
-            local CloseTween = TweenService:Create(DialogScale, Library.TweenInfo, { Scale = 0.95 })
-            TweenService:Create(DialogOverlay, Library.TweenInfo, { BackgroundTransparency = 1 }):Play()
-            CloseTween:Play()
-            
-            task.delay(Library.TweenInfo.Time, function()
-                DialogOverlay:Destroy()
+            local CloseInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+            TweenService:Create(DialogScale, CloseInfo, { Scale = 0.94 }):Play()
+            TweenService:Create(DialogFrame, CloseInfo, {
+                GroupTransparency = 1,
+                Position = UDim2.new(0.5, 0, 0.5, 14),
+            }):Play()
+            TweenService:Create(
+                DialogOverlay,
+                TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+                { BackgroundTransparency = 1 }
+            ):Play()
+
+            task.delay(0.27, function()
+                if DialogOverlay then
+                    DialogOverlay:Destroy()
+                end
             end)
             Library.Dialogues[Idx] = nil
         end
@@ -11159,11 +11685,6 @@ do
     end
 
     --// Execution \\--
-    SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
-        SearchClearButton.Visible = SearchBox.Text ~= ""
-        Library:UpdateSearch(SearchBox.Text)
-    end)
-
     Library:GiveSignal(UserInputService.InputBegan:Connect(function(Input: InputObject)
         if Library.Unloaded then
             return
