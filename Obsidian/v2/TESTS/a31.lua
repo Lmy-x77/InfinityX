@@ -8056,10 +8056,24 @@ function Library:CreateWindow(WindowInfo)
             end
         end)
 
-        PaletteOverlay.MouseButton1Click:Connect(ClosePalette)
-
         Library:GiveSignal(UserInputService.InputBegan:Connect(function(Input: InputObject)
             if not PaletteOpen or not Library.Toggled then
+                return
+            end
+
+            if Input.UserInputType == Enum.UserInputType.MouseButton1
+                or Input.UserInputType == Enum.UserInputType.Touch then
+                local Position = Vector2.new(Input.Position.X, Input.Position.Y)
+                local PanelPosition = PalettePanel.AbsolutePosition
+                local PanelSize = PalettePanel.AbsoluteSize
+                local InsidePanel = Position.X >= PanelPosition.X
+                    and Position.X <= PanelPosition.X + PanelSize.X
+                    and Position.Y >= PanelPosition.Y
+                    and Position.Y <= PanelPosition.Y + PanelSize.Y
+
+                if not InsidePanel then
+                    ClosePalette()
+                end
                 return
             end
 
@@ -11141,6 +11155,24 @@ function Library:CreateWindow(WindowInfo)
             Container = DialogContainer,
         }
 
+        local function BindDialogButton(Instance)
+            if not Instance:IsA("GuiButton") then
+                return
+            end
+
+            Instance.Activated:Connect(function()
+                if Library.ActiveDialog == Dialog then
+                    Dialog:Dismiss()
+                end
+            end)
+        end
+
+        for _, Descendant in DialogFrame:GetDescendants() do
+            BindDialogButton(Descendant)
+        end
+
+        DialogFrame.DescendantAdded:Connect(BindDialogButton)
+
         function Dialog:Resize()
             local MaxWidth = MainFrame.AbsoluteSize.X * 0.75
             local MinWidth = 400
@@ -11240,12 +11272,6 @@ function Library:CreateWindow(WindowInfo)
             end)
             Library.Dialogues[Idx] = nil
         end
-
-        DialogOverlay.MouseButton1Click:Connect(function()
-            if Info.OutsideClickDismiss then
-                Dialog:Dismiss()
-            end
-        end)
 
         function Dialog:RemoveFooterButton(ButtonIdx)
             if FooterButtonsList[ButtonIdx] then
