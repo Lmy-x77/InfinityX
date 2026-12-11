@@ -7754,7 +7754,8 @@ function Library:CreateWindow(WindowInfo)
 
             if Q ~= "" then
                 for _, Item in PaletteItems do
-                    local Title = Item.Title:lower()
+                    local PlainTitle = Item.Title:gsub("<[^>]->", "")
+                    local Title = PlainTitle:lower()
                     local Pos = Title:find(Q, 1, true)
                     local Score
 
@@ -7777,7 +7778,7 @@ function Library:CreateWindow(WindowInfo)
                     if A.Rank ~= B.Rank then
                         return A.Rank < B.Rank
                     end
-                    return A.Title:lower() < B.Title:lower()
+                    return A.Title:gsub("<[^>]->", ""):lower() < B.Title:gsub("<[^>]->", ""):lower()
                 end)
             end
 
@@ -7827,7 +7828,7 @@ function Library:CreateWindow(WindowInfo)
                 New("TextLabel", {
                     BackgroundTransparency = 1,
                     Position = UDim2.fromOffset(38, 5),
-                    RichText = false,
+                    RichText = true,
                     Size = UDim2.new(1, -120, 0, 16),
                     Text = Item.Title,
                     TextSize = 14,
