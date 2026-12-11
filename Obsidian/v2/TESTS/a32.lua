@@ -11155,24 +11155,6 @@ function Library:CreateWindow(WindowInfo)
             Container = DialogContainer,
         }
 
-        local function BindDialogButton(Instance)
-            if not Instance:IsA("GuiButton") then
-                return
-            end
-
-            Instance.Activated:Connect(function()
-                if Library.ActiveDialog == Dialog then
-                    Dialog:Dismiss()
-                end
-            end)
-        end
-
-        for _, Descendant in DialogFrame:GetDescendants() do
-            BindDialogButton(Descendant)
-        end
-
-        DialogFrame.DescendantAdded:Connect(BindDialogButton)
-
         function Dialog:Resize()
             local MaxWidth = MainFrame.AbsoluteSize.X * 0.75
             local MinWidth = 400
@@ -11246,30 +11228,48 @@ function Library:CreateWindow(WindowInfo)
             Dialog:Resize()
         end
 
+        local DialogDismissed = false
+
         function Dialog:Dismiss()
-            Library.ActiveDialog = nil
+            if DialogDismissed then
+                return
+            end
+            DialogDismissed = true
+
+            if Library.ActiveDialog == Dialog then
+                Library.ActiveDialog = nil
+            end
+
             if MainFrameSizeConn then
                 MainFrameSizeConn:Disconnect()
                 MainFrameSizeConn = nil
             end
 
-            local CloseInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-            TweenService:Create(DialogScale, CloseInfo, { Scale = 0.94 }):Play()
+            --// Fecha menus auxiliares (Dropdown, ColorPicker, KeyPicker etc.)
+            --// que são renderizados diretamente no ScreenGui, fora do DialogFrame.
+            if CurrentMenu then
+                CurrentMenu:Close()
+            end
+
+            local CloseDuration = 0.28
+            local CloseInfo = TweenInfo.new(CloseDuration, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+            local OverlayCloseInfo = TweenInfo.new(0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+
+            TweenService:Create(DialogScale, CloseInfo, { Scale = 0.95 }):Play()
             TweenService:Create(DialogFrame, CloseInfo, {
                 GroupTransparency = 1,
-                Position = UDim2.new(0.5, 0, 0.5, 14),
+                Position = UDim2.new(0.5, 0, 0.5, 18),
             }):Play()
-            TweenService:Create(
-                DialogOverlay,
-                TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-                { BackgroundTransparency = 1 }
-            ):Play()
+            TweenService:Create(DialogOverlay, OverlayCloseInfo, {
+                BackgroundTransparency = 1,
+            }):Play()
 
-            task.delay(0.27, function()
-                if DialogOverlay then
+            task.delay(CloseDuration + 0.04, function()
+                if DialogOverlay and DialogOverlay.Parent then
                     DialogOverlay:Destroy()
                 end
             end)
+
             Library.Dialogues[Idx] = nil
         end
 
