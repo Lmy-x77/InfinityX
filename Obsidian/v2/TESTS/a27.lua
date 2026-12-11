@@ -7944,8 +7944,6 @@ function Library:CreateWindow(WindowInfo)
         end
 
         GoTo = function(Item)
-            ClosePalette()
-
             task.spawn(function()
                 local Tab = Item.Tab
                 local Groupbox = Item.Groupbox
@@ -11141,6 +11139,24 @@ function Library:CreateWindow(WindowInfo)
             Container = DialogContainer,
         }
 
+        local function BindDialogButton(Instance)
+            if not Instance:IsA("GuiButton") then
+                return
+            end
+
+            Instance.Activated:Connect(function()
+                if Library.ActiveDialog == Dialog then
+                    Dialog:Dismiss()
+                end
+            end)
+        end
+
+        for _, Descendant in DialogFrame:GetDescendants() do
+            BindDialogButton(Descendant)
+        end
+
+        DialogFrame.DescendantAdded:Connect(BindDialogButton)
+
         function Dialog:Resize()
             local MaxWidth = MainFrame.AbsoluteSize.X * 0.75
             local MinWidth = 400
@@ -11240,12 +11256,6 @@ function Library:CreateWindow(WindowInfo)
             end)
             Library.Dialogues[Idx] = nil
         end
-
-        DialogOverlay.MouseButton1Click:Connect(function()
-            if Info.OutsideClickDismiss then
-                Dialog:Dismiss()
-            end
-        end)
 
         function Dialog:RemoveFooterButton(ButtonIdx)
             if FooterButtonsList[ButtonIdx] then
