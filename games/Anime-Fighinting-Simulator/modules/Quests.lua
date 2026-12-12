@@ -2,16 +2,22 @@ local CONFIG = {
 	TICK = 0.1,
 	ATTACK_INTERVAL = 0.15,
 	ACTIVE_TRAIN_INTERVAL = 0.05,
-	STAT_POLL = 0.5,
+	STAT_POLL = 1,
+	SELECT_INTERVAL = 0.5,
 	REDEEM_RETRY = 2,
 	START_RETRY = 5,
 	FOLLOW_RETRY = 5,
 	SUMMON_RETRY = 8,
 	PROBE_TIMEOUT = 1,
+	SPAWNER_RESCAN = 5,
+	KILL_RADIUS = 60,
 	SPAWNER_OFFSET = Vector3.new(0, 6, 0),
 	HIT_FLAG = 0,
 	AREA_OFFSET = Vector3.new(0, 5, 0),
 	MIN_AREA_STAT = 100,
+	MOB_ALIASES = {
+		Saiyan = { "Sayadin" },
+	},
 	DEBUG = false,
 }
 
@@ -63,6 +69,26 @@ local ConvertFn = type(Convert) == "function" and Convert or function(Value)
 	return Number
 end
 
+local ALIASES = {}
+for k, list in pairs(CONFIG.MOB_ALIASES) do
+	local t = {}
+	for _, v in ipairs(list) do t[#t + 1] = tostring(v):lower() end
+	ALIASES[tostring(k):lower()] = t
+end
+
+local function nameMatch(a, b)
+	a = tostring(a):lower()
+	b = tostring(b):lower()
+	if a == b or a:find(b, 1, true) or b:find(a, 1, true) then return true end
+	local list = ALIASES[b]
+	if list then
+		for _, alt in ipairs(list) do
+			if a == alt or a:find(alt, 1, true) or alt:find(a, 1, true) then return true end
+		end
+	end
+	return false
+end
+
 local statFlags = { Chakra = 1, Durability = 2, Strength = 4, Sword = 8, Agility = 16, Speed = 32 }
 
 local function defaultEquip(stat, state)
@@ -93,6 +119,7 @@ local LineName = nil
 local Line = nil
 local Path = nil
 local Quest = nil
+local CurIdx = 0
 local Progress = {}
 local Baseline = {}
 local SeenObjectives = {}
@@ -115,9 +142,11 @@ local LastSkill = 0
 local SkillIndex = 0
 local LockedModel = nil
 local LockedId = nil
+local LockedMob = nil
+local SpawnerCache = {}
+local DeadSeen = {}
 local pendingRedeem = {}
 local Entities = {}
-local Targeted = {}
 local ChampionIds = {}
 local Thread = nil
 local HoldConn = nil
@@ -130,12 +159,6 @@ end
 
 local function dbg(...)
 	if CONFIG.DEBUG then print("[Quest]", ...) end
-end
-
-local function typeMatch(entityType, mobName)
-	local a = tostring(entityType):lower()
-	local b = tostring(mobName):lower()
-	return a == b or a:find(b, 1, true) ~= nil or b:find(a, 1, true) ~= nil
 end
 
 local function eachPlayerData(fn)
@@ -188,10 +211,17 @@ local function considerTable(t, now)
 	if type(t) ~= "table" or not Line then return end
 	local prefix = Line.Prefix .. "."
 	local keys = {}
+	local maxIdx = 0
+	local hasPath = false
+	local allDone = true
 	local ok = pcall(function()
 		for k, v in pairs(t) do
 			if type(k) == "string" and k:sub(1, #prefix) == prefix and type(v) == "table" then
 				keys[#keys + 1] = k
+				local i = indexOfSuffix(k:sub(#prefix + 1))
+				if i and i > maxIdx then maxIdx = i end
+				if k == Path then hasPath = true end
+				if not Line.Completed[k] then allDone = false end
 			end
 		end
 	end)
@@ -200,6 +230,12 @@ local function considerTable(t, now)
 		return
 	end
 	if #keys == 0 then return end
+	if allDone and not hasPath then
+		TrackingMeta[t] = nil
+		return
+	end
+	local meta = TrackingMeta[t]
+	if meta and CurIdx > 0 and maxIdx < CurIdx and not hasPath then return end
 	table.sort(keys)
 	local parts = {}
 	for _, k in ipairs(keys) do
@@ -220,13 +256,37 @@ local function considerTable(t, now)
 		parts[#parts + 1] = seg
 	end
 	local sig = table.concat(parts, "|")
-	local meta = TrackingMeta[t]
 	if not meta then
 		TrackingMeta[t] = { sig = sig, changedAt = now, live = false }
 	elseif meta.sig ~= sig then
 		meta.sig = sig
 		meta.changedAt = now
 		meta.live = true
+	end
+end
+
+local function pruneMeta()
+	local count = 0
+	local oldest, oldestAt
+	for t, meta in pairs(TrackingMeta) do
+		count += 1
+		if not meta.live and (not oldestAt or meta.changedAt < oldestAt) then
+			oldest, oldestAt = t, meta.changedAt
+		end
+	end
+	while count > 40 and oldest do
+		TrackingMeta[oldest] = nil
+		count -= 1
+		oldest, oldestAt = nil, nil
+		for t, meta in pairs(TrackingMeta) do
+			if not meta.live and (not oldestAt or meta.changedAt < oldestAt) then
+				oldest, oldestAt = t, meta.changedAt
+			end
+		end
+	end
+	local now = os.clock()
+	for key, at in pairs(DeadSeen) do
+		if now - at > 5 then DeadSeen[key] = nil end
 	end
 end
 
@@ -271,6 +331,7 @@ local function poll()
 			if hit then considerTable(obj, now) end
 		end
 	end
+	pruneMeta()
 end
 
 local function selectTracking()
@@ -345,6 +406,7 @@ end
 local function setQuest(i)
 	local suffix = Line.Order[i]
 	Path = Line.Prefix .. "." .. suffix
+	CurIdx = i
 	Quest = Line.Quests[suffix]
 	if not Quest then
 		Message = "missing quest data for " .. Path
@@ -360,6 +422,8 @@ local function setQuest(i)
 	SummonTried = false
 	LockedModel = nil
 	LockedId = nil
+	LockedMob = nil
+	SpawnerCache = {}
 	StartOk = true
 	LastStart = 0
 	LastRedeem = 0
@@ -399,6 +463,7 @@ local function readEntry(entry)
 	if not (nonEmpty or SeenObjectives[Path]) then return end
 	for i, obj in ipairs(Quest.Obj) do
 		local o = objs[i]
+		if o == nil then o = objs[tostring(i)] end
 		if type(o) == "table" then
 			local p = math.min(tonumber(o.Progress) or 0, obj.N)
 			Progress[i] = p
@@ -412,7 +477,7 @@ local function readEntry(entry)
 	LastProgressAt = os.clock()
 end
 
-local function syncFromTracking()
+local function refreshSelection()
 	if not Line then return false end
 	BestPath, BestEntry = selectTracking()
 	if not BestPath then return false end
@@ -505,17 +570,38 @@ local function addProgress(i, amount)
 	LastProgressAt = os.clock()
 end
 
-local function countKill(id)
-	local t = Targeted[id]
-	if not t then return end
-	Targeted[id] = nil
-	if alive() and Quest then
-		for i, obj in ipairs(Quest.Obj) do
-			if obj.T == "Mob" and typeMatch(t.Type, obj.Mob) then
-				addProgress(i, 1)
-				dbg("kill counted", t.Type, Progress[i], obj.N)
-				break
-			end
+local function lockedDeath()
+	local mob = LockedMob
+	local model = LockedModel
+	local id = LockedId
+	LockedModel = nil
+	LockedId = nil
+	LockedMob = nil
+	if model then DeadSeen[model] = os.clock() end
+	if id then DeadSeen[id] = os.clock() end
+	if not alive() or not Quest or not mob then return end
+	for i, obj in ipairs(Quest.Obj) do
+		if obj.T == "Mob" and nameMatch(mob, obj.Mob) then
+			addProgress(i, 1)
+			dbg("locked kill", mob, Progress[i], obj.N)
+			break
+		end
+	end
+end
+
+local function nearKill(typeName, pos, key)
+	if not alive() or not Quest then return end
+	if key and DeadSeen[key] then return end
+	local char = Players.LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root or not pos then return end
+	if (root.Position - pos).Magnitude > CONFIG.KILL_RADIUS then return end
+	for i, obj in ipairs(Quest.Obj) do
+		if obj.T == "Mob" and nameMatch(typeName, obj.Mob) and (Progress[i] or 0) < obj.N then
+			if key then DeadSeen[key] = os.clock() end
+			addProgress(i, 1)
+			dbg("near kill", typeName, Progress[i], obj.N)
+			break
 		end
 	end
 end
@@ -544,13 +630,13 @@ end)
 
 Zap.despawnEntities.setCallback(function(ids)
 	for _, id in ipairs(ids) do
-		local t = Targeted[id]
-		if t and os.clock() - (t.At or 0) < 2 then
-			countKill(id)
+		local e = Entities[id]
+		if LockedId == id then
+			lockedDeath()
+		elseif e then
+			nearKill(e.Type, entityPos(e), id)
 		end
-		Targeted[id] = nil
 		Entities[id] = nil
-		if LockedId == id then LockedId = nil end
 	end
 end)
 
@@ -573,7 +659,13 @@ Zap.replicateEntityHealths.setCallback(function(ids, vals)
 		local hp = vals and vals[i]
 		if e and hp then
 			e.Hp = hp
-			if hp <= 0 then countKill(id) end
+			if hp <= 0 then
+				if LockedId == id then
+					lockedDeath()
+				else
+					nearKill(e.Type, entityPos(e), id)
+				end
+			end
 		end
 	end
 end)
@@ -582,14 +674,8 @@ task.spawn(function()
 	local folder = Workspace:WaitForChild("ClientEntities", 30)
 	if not folder then return end
 	folder.ChildRemoved:Connect(function(m)
-		for id, e in pairs(Entities) do
-			if e.Model == m then
-				local t = Targeted[id]
-				if t and os.clock() - (t.At or 0) < 2 then
-					countKill(id)
-				end
-				break
-			end
+		if LockedModel == m then
+			lockedDeath()
 		end
 	end)
 end)
@@ -615,6 +701,9 @@ local function finishCurrent()
 	pendingRedeem = {}
 	LockedModel = nil
 	LockedId = nil
+	LockedMob = nil
+	SpawnerCache = {}
+	CurIdx = 0
 	unequip()
 	stopHold()
 	Path = nil
@@ -667,6 +756,7 @@ Zap.autoQuestEvent.setCallback(function(ev)
 				Line.Completed[ev.questPath] = true
 			end
 			adoptPath(path)
+			refreshSelection()
 		end
 	end
 end)
@@ -713,7 +803,7 @@ end
 
 local function discover()
 	poll()
-	if syncFromTracking() then return true end
+	if refreshSelection() then return true end
 	local oldTimeout = Zap.CONFIG.CALL_TIMEOUT
 	Zap.CONFIG.CALL_TIMEOUT = CONFIG.PROBE_TIMEOUT
 	local prevPath = nil
@@ -793,24 +883,43 @@ local function driveTrain(obj)
 end
 
 local function findSpawner(mobName)
+	local cached = SpawnerCache[mobName]
+	if cached and os.clock() - cached.At < CONFIG.SPAWNER_RESCAN then
+		return cached.Pos
+	end
 	local folder = Workspace:FindFirstChild("MobSpawners")
 	if not folder then return nil end
 	local inst = folder:FindFirstChild(mobName, true)
 	if not inst then
+		local alts = ALIASES[tostring(mobName):lower()]
+		if alts then
+			for _, alt in ipairs(alts) do
+				inst = folder:FindFirstChild(alt, true)
+				if inst then break end
+			end
+		end
+	end
+	if not inst then
 		for _, d in ipairs(folder:GetDescendants()) do
-			if typeMatch(d.Name, mobName) then
+			if nameMatch(d.Name, mobName) then
 				inst = d
 				break
 			end
 		end
 	end
 	if not inst then return nil end
-	if inst:IsA("BasePart") then return inst.Position end
-	if inst:IsA("Model") then
+	local pos
+	if inst:IsA("BasePart") then
+		pos = inst.Position
+	elseif inst:IsA("Model") then
 		local ok, piv = pcall(function() return inst:GetPivot() end)
-		if ok then return piv.Position end
+		if ok then pos = piv.Position end
 	end
-	return nil
+	if pos then
+		SpawnerCache[mobName] = { Pos = pos, At = os.clock() }
+		dbg("spawner", inst:GetFullName())
+	end
+	return pos
 end
 
 local function findClientModel(mobName)
@@ -819,7 +928,7 @@ local function findClientModel(mobName)
 	local exact = folder:FindFirstChild(mobName)
 	if exact and exact:IsA("Model") then return exact end
 	for _, m in ipairs(folder:GetChildren()) do
-		if m:IsA("Model") and typeMatch(m.Name, mobName) then return m end
+		if m:IsA("Model") and nameMatch(m.Name, mobName) then return m end
 	end
 	return nil
 end
@@ -840,10 +949,10 @@ local function resolveId(model, mobName)
 	if ok then
 		local best, bestDist
 		for id, e in pairs(Entities) do
-			if e.Hp > 0 and typeMatch(e.Type, mobName) then
+			if e.Hp > 0 and nameMatch(e.Type, mobName) then
 				local ep = entityPos(e)
 				if ep then
-					local d = (ep.Position - piv.Position).Magnitude
+					local d = (ep - piv.Position).Magnitude
 					if d < 15 and (not bestDist or d < bestDist) then
 						best, bestDist = id, d
 					end
@@ -874,9 +983,7 @@ end
 
 local function driveMob(obj)
 	if LockedModel and not LockedModel.Parent then
-		if LockedId then countKill(LockedId) end
-		LockedModel = nil
-		LockedId = nil
+		lockedDeath()
 	end
 	if not LockedModel then
 		local spPos = findSpawner(obj.Mob)
@@ -893,6 +1000,7 @@ local function driveMob(obj)
 		if model then
 			LockedModel = model
 			LockedId = nil
+			LockedMob = obj.Mob
 			dbg("locked", model:GetFullName())
 		else
 			Message = "waiting for " .. obj.Mob .. " spawn"
@@ -914,17 +1022,12 @@ local function driveMob(obj)
 	end
 	local now = os.clock()
 	local id = resolveId(model, obj.Mob)
-	if id then
-		if Combat.UseM1 and now - LastAttack >= CONFIG.ATTACK_INTERVAL then
-			LastAttack = now
-			Targeted[id] = { Type = obj.Mob, At = now }
-			pcall(function()
-				Zap.attemptHitMobs.fire({ id }, { CONFIG.HIT_FLAG })
-				Zap.sendEvents()
-			end)
-		end
-	else
-		Message = "waiting for " .. obj.Mob .. " entity id"
+	if id and Combat.UseM1 and now - LastAttack >= CONFIG.ATTACK_INTERVAL then
+		LastAttack = now
+		pcall(function()
+			Zap.attemptHitMobs.fire({ id }, { CONFIG.HIT_FLAG })
+			Zap.sendEvents()
+		end)
 	end
 	if Combat.UseSkills and #Combat.Skills > 0 and now - LastSkill >= Combat.SkillInterval then
 		LastSkill = now
@@ -985,8 +1088,9 @@ local function driver()
 		if not Path then
 			if not discover() then continue end
 		end
-		syncFromTracking()
-		if not Path then continue end
+		if BestPath == Path and BestEntry then
+			readEntry(BestEntry)
+		end
 		local now = os.clock()
 		if not StartOk and now - LastStart >= CONFIG.START_RETRY then
 			LastStart = now
@@ -1045,7 +1149,7 @@ task.spawn(function()
 	while Gen == genv.__InfinityQuestGen do
 		if Running and Line then
 			poll()
-			syncFromTracking()
+			refreshSelection()
 			updateLocalProgress()
 		end
 		task.wait(CONFIG.STAT_POLL)
@@ -1084,6 +1188,7 @@ function M.Start(name)
 	Message = nil
 	Path = nil
 	Quest = nil
+	CurIdx = 0
 	Progress = {}
 	Baseline = {}
 	SeenObjectives = {}
@@ -1092,6 +1197,9 @@ function M.Start(name)
 	BestEntry = nil
 	LockedModel = nil
 	LockedId = nil
+	LockedMob = nil
+	SpawnerCache = {}
+	DeadSeen = {}
 	State = "starting"
 	StartOk = false
 	poll()
@@ -1106,11 +1214,14 @@ function M.Stop()
 	end
 	LockedModel = nil
 	LockedId = nil
+	LockedMob = nil
+	SpawnerCache = {}
 	stopHold()
 	unequip()
 	State = "idle"
 	Path = nil
 	Quest = nil
+	CurIdx = 0
 	Line = nil
 	LineName = nil
 	BestPath = nil
@@ -1162,6 +1273,7 @@ genv.__InfinityQuestCleanup = function()
 	end
 	LockedModel = nil
 	LockedId = nil
+	LockedMob = nil
 	stopHold()
 	unequip()
 end
