@@ -4,16 +4,26 @@ local CONFIG = {
 	ACTIVE_TRAIN_INTERVAL = 0.05,
 	STAT_POLL = 0.5,
 	REDEEM_RETRY = 2,
-	STALL_REDEEM = 15,
 	START_RETRY = 5,
 	FOLLOW_RETRY = 5,
 	SUMMON_RETRY = 8,
 	PROBE_TIMEOUT = 2,
 	HIT_FLAG = 0,
-	HUNT_OFFSET = Vector3.new(0, 0, 2),
 	AREA_OFFSET = Vector3.new(0, 5, 0),
 	MIN_AREA_STAT = 100,
 	DEBUG = false,
+}
+
+local Combat = {
+	UseM1 = true,
+	UseSkills = false,
+	Skills = {},
+	SkillInterval = 1.5,
+	SkillHold = 0.1,
+	TeleportMode = "Instant",
+	TweenSpeed = 80,
+	Position = "Behind",
+	Offset = 4,
 }
 
 local function svc(name)
@@ -76,6 +86,9 @@ local Line = nil
 local Path = nil
 local Quest = nil
 local Progress = {}
+local Baseline = {}
+local SeenObjectives = {}
+local TrackingRef = nil
 local State = "idle"
 local Message = nil
 local StartedAt = 0
@@ -87,10 +100,12 @@ local LastStart = 0
 local LastRedeem = 0
 local LastFollow = 0
 local LastProgressAt = 0
-local LastTrackedAt = 0
 local LastAttack = 0
+local LastSkill = 0
+local SkillIndex = 0
 local pendingRedeem = {}
 local Entities = {}
+local Targeted = {}
 local ChampionIds = {}
 local Thread = nil
 local HoldConn = nil
@@ -143,26 +158,36 @@ local function refreshTotals()
 	end)
 end
 
-local function findTracking()
-	local result
+local function findLineTracking()
+	if not Line then return nil end
+	local prefix = Line.Prefix .. "."
+	local found
+	local function consider(t)
+		if found or type(t) ~= "table" then return end
+		local ok = pcall(function()
+			for k, v in pairs(t) do
+				if type(k) == "string" and k:sub(1, #prefix) == prefix and type(v) == "table" then
+					found = t
+					return
+				end
+			end
+		end)
+		if not ok then found = nil end
+	end
 	eachPlayerData(function(pd)
-		if result then return end
-		if type(pd.Tracking) == "table" then
-			result = pd.Tracking
-			return
-		end
+		if found then return end
+		consider(pd)
+		consider(pd.Tracking)
+		if found then return end
 		for _, v in pairs(pd) do
 			if type(v) == "table" then
-				for k, e in pairs(v) do
-					if type(k) == "string" and type(e) == "table" and type(e.Objectives) == "table" then
-						result = v
-						return
-					end
-				end
+				consider(v)
+				consider(v.Tracking)
+				if found then return end
 			end
 		end
 	end)
-	return result
+	return found
 end
 
 local function indexOfSuffix(suffix)
@@ -175,6 +200,35 @@ end
 
 local function suffixOf(path)
 	return path:sub(#Line.Prefix + 2)
+end
+
+local function trackedEntry()
+	if not Line then return nil end
+	local prefix = Line.Prefix .. "."
+	if TrackingRef then
+		local ok = pcall(function() return TrackingRef[Path or ""] end)
+		if not ok then TrackingRef = nil end
+	end
+	if not TrackingRef then
+		TrackingRef = findLineTracking()
+	end
+	if not TrackingRef then return nil end
+	local best, bestIdx, bestEntry
+	local ok = pcall(function()
+		for k, v in pairs(TrackingRef) do
+			if type(k) == "string" and k:sub(1, #prefix) == prefix and type(v) == "table" then
+				local i = indexOfSuffix(k:sub(#prefix + 1))
+				if i and (not bestIdx or i > bestIdx) then
+					best, bestIdx, bestEntry = k, i, v
+				end
+			end
+		end
+	end)
+	if not ok then
+		TrackingRef = nil
+		return nil
+	end
+	return best, bestEntry
 end
 
 local function stopHold()
@@ -191,14 +245,25 @@ local function holdTo(key, fn)
 	if HoldKey == key and HoldConn then return end
 	if HoldConn then HoldConn:Disconnect() end
 	HoldKey = key
-	HoldConn = RunService.Heartbeat:Connect(function()
+	HoldConn = RunService.Heartbeat:Connect(function(dt)
 		if not Running or not HoldFn then return end
 		local ok, cf = pcall(HoldFn)
 		if not ok or not cf then return end
 		local char = Players.LocalPlayer.Character
 		local root = char and char:FindFirstChild("HumanoidRootPart")
 		if not root then return end
-		char:PivotTo(cf)
+		if Combat.TeleportMode == "Tween" then
+			local cur = root.CFrame
+			local dist = (cur.Position - cf.Position).Magnitude
+			if dist > 0.5 then
+				local step = math.min(1, (Combat.TweenSpeed * dt) / dist)
+				root.CFrame = cur:Lerp(cf, step)
+			else
+				root.CFrame = cf
+			end
+		else
+			char:PivotTo(cf)
+		end
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
 	end)
@@ -220,6 +285,12 @@ local function setQuest(i)
 		Quest = { Name = Path, Obj = {} }
 	end
 	Progress = {}
+	Baseline = {}
+	for j, obj in ipairs(Quest.Obj) do
+		if obj.T == "Train" then
+			Baseline[j] = Totals[obj.Stat]
+		end
+	end
 	SummonTried = false
 	StartOk = true
 	LastStart = 0
@@ -251,43 +322,51 @@ local function adoptPath(path)
 	return true
 end
 
-local function trackedEntry()
-	local tr = findTracking()
-	if not tr or not Line then return nil end
-	local key = Line.Prefix .. "."
-	for k, v in pairs(tr) do
-		if type(k) == "string" and k:sub(1, #key) == key and type(v) == "table" then
-			return k, v
-		end
-	end
-	return nil
-end
-
 local function syncFromTracking()
 	if not Line then return false end
 	local path, entry = trackedEntry()
 	if not path then return false end
-	adoptPath(path)
+	if Path ~= path then
+		adoptPath(path)
+	end
 	local objs = entry.Objectives
 	if type(objs) == "table" and Quest then
-		for i, obj in ipairs(Quest.Obj) do
-			local o = objs[i]
-			if type(o) == "table" then
-				local p = tonumber(o.Progress) or 0
-				if p >= obj.N then
+		local nonEmpty = next(objs) ~= nil
+		if nonEmpty then SeenObjectives[path] = true end
+		if nonEmpty or SeenObjectives[path] then
+			for i, obj in ipairs(Quest.Obj) do
+				local o = objs[i]
+				if type(o) == "table" then
+					local p = math.min(tonumber(o.Progress) or 0, obj.N)
+					Progress[i] = p
+					if obj.T == "Train" and Totals[obj.Stat] then
+						Baseline[i] = Totals[obj.Stat] - p
+					end
+				elseif o == nil then
 					Progress[i] = obj.N
-				else
-					local cur = Progress[i] or 0
-					Progress[i] = math.min(math.max(p, cur), obj.N)
 				end
-			else
-				Progress[i] = obj.N
+			end
+			LastProgressAt = os.clock()
+		end
+	end
+	return true
+end
+
+local function updateLocalProgress()
+	if not Quest then return end
+	for i, obj in ipairs(Quest.Obj) do
+		if obj.T == "Train" then
+			local total = Totals[obj.Stat]
+			if total then
+				if Baseline[i] == nil then Baseline[i] = total end
+				local est = math.min(total - Baseline[i], obj.N)
+				if est > (Progress[i] or 0) then
+					Progress[i] = est
+					LastProgressAt = os.clock()
+				end
 			end
 		end
 	end
-	LastTrackedAt = os.clock()
-	LastProgressAt = os.clock()
-	return true
 end
 
 local function allDone()
@@ -343,6 +422,30 @@ local function findChampionId()
 	return found
 end
 
+local function addProgress(i, amount)
+	if not Quest or not Quest.Obj[i] then return end
+	local obj = Quest.Obj[i]
+	local before = Progress[i] or 0
+	if before >= obj.N then return end
+	Progress[i] = math.min(before + amount, obj.N)
+	LastProgressAt = os.clock()
+end
+
+local function countKill(id)
+	local t = Targeted[id]
+	if not t then return end
+	Targeted[id] = nil
+	if Running and Quest then
+		for i, obj in ipairs(Quest.Obj) do
+			if obj.T == "Mob" and typeMatch(t.Type, obj.Mob) then
+				addProgress(i, 1)
+				dbg("kill counted", t.Type, Progress[i], obj.N)
+				break
+			end
+		end
+	end
+end
+
 Zap.spawnEntities.setCallback(function(ids, types, models, positions, rotations, healths, maxHealths)
 	for i, id in ipairs(ids) do
 		local p = positions and positions[i]
@@ -350,6 +453,7 @@ Zap.spawnEntities.setCallback(function(ids, types, models, positions, rotations,
 			Id = id,
 			Type = (types and types[i]) or "",
 			Pos = p and Vector3.new(p.X, p.Y, p.Z) or nil,
+			Rot = (rotations and rotations[i]) or 0,
 			Hp = (healths and healths[i]) or 0,
 		}
 	end
@@ -357,6 +461,11 @@ end)
 
 Zap.despawnEntities.setCallback(function(ids)
 	for _, id in ipairs(ids) do
+		local t = Targeted[id]
+		if t and os.clock() - (t.At or 0) < 2 then
+			countKill(id)
+		end
+		Targeted[id] = nil
 		Entities[id] = nil
 	end
 end)
@@ -365,8 +474,12 @@ Zap.replicateEntities.setCallback(function(pack)
 	if type(pack) ~= "table" then return end
 	for i, id in ipairs(pack.ids or {}) do
 		local e = Entities[id]
-		local p = pack.positions and pack.positions[i]
-		if e and p then e.Pos = Vector3.new(p.X, p.Y, p.Z) end
+		if e then
+			local p = pack.positions and pack.positions[i]
+			if p then e.Pos = Vector3.new(p.X, p.Y, p.Z) end
+			local r = pack.rotations and pack.rotations[i]
+			if r then e.Rot = r end
+		end
 	end
 end)
 
@@ -374,7 +487,10 @@ Zap.replicateEntityHealths.setCallback(function(ids, vals)
 	for i, id in ipairs(ids) do
 		local e = Entities[id]
 		local hp = vals and vals[i]
-		if e and hp then e.Hp = hp end
+		if e and hp then
+			e.Hp = hp
+			if hp <= 0 then countKill(id) end
+		end
 	end
 end)
 
@@ -394,46 +510,59 @@ Zap.notifyQuestCompleted.setCallback(function(path)
 	end
 end)
 
+local function finishCurrent()
+	if Path then Line.Completed[Path] = true end
+	pendingRedeem = {}
+	unequip()
+	stopHold()
+	Path = nil
+	Quest = nil
+	Progress = {}
+	Baseline = {}
+	local done = true
+	for _, s in ipairs(Line.Order) do
+		if not Line.Completed[Line.Prefix .. "." .. s] then
+			done = false
+			break
+		end
+	end
+	if done then
+		State = "done"
+		Message = "line complete"
+	else
+		State = "starting"
+		StartOk = false
+		LastStart = 0
+	end
+end
+
 Zap.autoQuestEvent.setCallback(function(ev)
 	if type(ev) ~= "table" then return end
 	if ev.message then Message = ev.message end
 	dbg("autoQuestEvent", ev.kind, ev.questPath, ev.nextQuestPath)
 	if not Line then return end
+	local prefix = Line.Prefix .. "."
 	if ev.kind == "Completed" and ev.questPath then
 		pendingRedeem[ev.questPath] = true
-		if ev.questPath:sub(1, #Line.Prefix + 1) == Line.Prefix .. "." then
-			Line.Completed[ev.questPath] = true
-		end
 	elseif ev.kind == "LineComplete" then
-		if Running then State = "done" end
+		if Running and ev.questPath and ev.questPath:sub(1, #prefix) == prefix then
+			if Path then Line.Completed[Path] = true end
+			State = "done"
+		end
 	elseif ev.kind == "Restarted" then
 		Progress = {}
+		Baseline = {}
+		if ev.questPath then SeenObjectives[ev.questPath] = nil end
 	elseif ev.kind == "NextStarted" then
 		local path = ev.nextQuestPath or ev.questPath
-		if type(path) == "string" and path:sub(1, #Line.Prefix + 1) == Line.Prefix .. "." then
-			if ev.questPath then Line.Completed[ev.questPath] = true end
+		if type(path) == "string" and path:sub(1, #prefix) == prefix then
+			if ev.questPath and ev.questPath:sub(1, #prefix) == prefix then
+				Line.Completed[ev.questPath] = true
+			end
 			adoptPath(path)
 		end
 	end
 end)
-
-local function finishCurrent(redeemed)
-	if Path then Line.Completed[Path] = true end
-	pendingRedeem = {}
-	unequip()
-	stopHold()
-	local idx = indexOfSuffix(suffixOf(Path or (Line.Prefix .. "."))) or 0
-	Path = nil
-	Quest = nil
-	if Line.Order[idx + 1] then
-		State = "starting"
-		StartOk = false
-		LastStart = 0
-	else
-		State = "done"
-		Message = redeemed and "line complete" or Message
-	end
-end
 
 local function tryRedeem()
 	if not Path then return false end
@@ -444,20 +573,33 @@ local function tryRedeem()
 	dbg("redeem", Path, success, msg)
 	if success then
 		pendingRedeem[Path] = nil
-		finishCurrent(true)
+		finishCurrent()
 		return true
 	end
 	local m = tostring(msg or ""):lower()
 	if msg then Message = msg end
-	if m:find("already") or m:find("redeemed") or m:find("completed") or not trackedEntry() then
-		finishCurrent(false)
+	if m:find("already") and m:find("redeem") then
+		finishCurrent()
 		return true
+	end
+	if Quest then
+		for i = #Quest.Obj, 1, -1 do
+			local obj = Quest.Obj[i]
+			if (Progress[i] or 0) >= obj.N then
+				if obj.T == "Train" and Totals[obj.Stat] then
+					Progress[i] = obj.N - 1
+					Baseline[i] = Totals[obj.Stat] - (obj.N - 1)
+				end
+				break
+			end
+		end
 	end
 	State = "active"
 	return false
 end
 
-local function probeSequence()
+local function discover()
+	if syncFromTracking() then return true end
 	local oldTimeout = Zap.CONFIG.CALL_TIMEOUT
 	Zap.CONFIG.CALL_TIMEOUT = CONFIG.PROBE_TIMEOUT
 	for i, suffix in ipairs(Line.Order) do
@@ -469,26 +611,19 @@ local function probeSequence()
 		local msg = results[1] == true and results[3] or results[2]
 		local m = tostring(msg or ""):lower()
 		dbg("probe", path, ok, msg)
-		if ok then
-			markUpTo(i)
-			setQuest(i)
-			pcall(Zap.followQuest.call, path)
-			Zap.CONFIG.CALL_TIMEOUT = oldTimeout
-			return true
-		elseif m:find("already") and not m:find("redeem") and not m:find("completed") then
-			markUpTo(i)
-			setQuest(i)
-			pcall(Zap.followQuest.call, path)
-			Zap.CONFIG.CALL_TIMEOUT = oldTimeout
-			return true
-		elseif m:find("redeem") or m:find("completed") or m:find("finished") then
+		if m:find("redeem") or m:find("completed") or m:find("finished") then
 			Line.Completed[path] = true
-		else
-			Message = msg
-			markUpTo(i)
-			setQuest(i)
-			StartOk = false
+		elseif ok or m:find("already") or m:find("active") or m:find("progress") or m:find("started") then
 			Zap.CONFIG.CALL_TIMEOUT = oldTimeout
+			adoptPath(path)
+			StartOk = true
+			pcall(Zap.followQuest.call, path)
+			return true
+		else
+			Zap.CONFIG.CALL_TIMEOUT = oldTimeout
+			adoptPath(path)
+			StartOk = false
+			if msg then Message = msg end
 			return true
 		end
 	end
@@ -550,6 +685,23 @@ local function nearestEntity(mobName)
 	return best
 end
 
+local function huntCFrame(e)
+	local pos = e.Pos
+	local off
+	if Combat.Position == "Above" then
+		off = Vector3.new(0, Combat.Offset, 0)
+	elseif Combat.Position == "Below" then
+		off = Vector3.new(0, -Combat.Offset, 0)
+	else
+		local rot = Zap.rotationCFrames[(e.Rot or 0) + 1]
+		local look = rot and rot.LookVector or Vector3.new(0, 0, 1)
+		if look.Magnitude < 0.01 then look = Vector3.new(0, 0, 1) end
+		off = -look.Unit * Combat.Offset
+	end
+	local at = pos + off
+	return CFrame.lookAt(at, pos)
+end
+
 local function driveMob(obj)
 	local target = nearestEntity(obj.Mob)
 	if not target then
@@ -562,19 +714,37 @@ local function driveMob(obj)
 	holdTo("mob" .. id, function()
 		local e = Entities[id]
 		if not e or not e.Pos then return nil end
-		return CFrame.new(e.Pos) + CONFIG.HUNT_OFFSET
+		return huntCFrame(e)
 	end)
-	if os.clock() - LastAttack >= CONFIG.ATTACK_INTERVAL then
-		LastAttack = os.clock()
+	local now = os.clock()
+	if Combat.UseM1 and now - LastAttack >= CONFIG.ATTACK_INTERVAL then
+		LastAttack = now
+		Targeted[id] = { Type = target.Type, At = now }
 		pcall(function()
 			Zap.attemptHitMobs.fire({ id }, { CONFIG.HIT_FLAG })
 			Zap.sendEvents()
 		end)
 	end
+	if Combat.UseSkills and #Combat.Skills > 0 and now - LastSkill >= Combat.SkillInterval then
+		LastSkill = now
+		SkillIndex = (SkillIndex % #Combat.Skills) + 1
+		local key = Combat.Skills[SkillIndex]
+		task.spawn(function()
+			pcall(function()
+				Zap.requestSpecialPressed.fire(key)
+				Zap.sendEvents()
+			end)
+			task.wait(Combat.SkillHold)
+			pcall(function()
+				Zap.requestSpecialReleased.fire(key)
+				Zap.sendEvents()
+			end)
+		end)
+	end
 	task.wait(CONFIG.TICK)
 end
 
-local function driveSummon()
+local function driveSummon(i)
 	local now = os.clock()
 	if SummonTried and now - LastSummon < CONFIG.SUMMON_RETRY then
 		task.wait(0.3)
@@ -596,6 +766,7 @@ local function driveSummon()
 			Zap.toggleSummonChampion.fire(id)
 			Zap.sendEvents()
 		end)
+		addProgress(i, 1)
 		SummonTried = true
 	else
 		Message = "no champion available"
@@ -611,10 +782,7 @@ local function driver()
 		end
 		if not Line then break end
 		if not Path then
-			if not syncFromTracking() then
-				probeSequence()
-			end
-			continue
+			if not discover() then continue end
 		end
 		local now = os.clock()
 		if not StartOk and now - LastStart >= CONFIG.START_RETRY then
@@ -624,31 +792,26 @@ local function driver()
 			local msg = results[1] == true and results[3] or results[2]
 			local m = tostring(msg or ""):lower()
 			dbg("start", Path, ok, msg)
-			if ok then
+			if ok or m:find("active") or m:find("progress") or (m:find("already") and not m:find("redeem") and not m:find("completed")) then
 				StartOk = true
 				pcall(Zap.followQuest.call, Path)
 				LastProgressAt = os.clock()
-			elseif m:find("already") and not m:find("redeem") and not m:find("completed") then
-				StartOk = true
 			elseif m:find("redeem") or m:find("completed") or m:find("finished") then
-				finishCurrent(false)
+				finishCurrent()
 				continue
-			else
-				if msg then Message = msg end
+			elseif msg then
+				Message = msg
 			end
 		end
-		if now - LastTrackedAt > CONFIG.FOLLOW_RETRY and now - LastFollow >= CONFIG.FOLLOW_RETRY then
+		if now - LastFollow >= CONFIG.FOLLOW_RETRY then
 			LastFollow = now
-			pcall(Zap.followQuest.call, Path)
-		end
-		if pendingRedeem[Path] then
-			if tryRedeem() then
-				task.wait(0.2)
-				continue
+			local pinned = TrackingRef and Path and TrackingRef[Path] ~= nil
+			if not pinned then
+				pcall(Zap.followQuest.call, Path)
 			end
 		end
-		local i, obj = currentObjective()
-		if not obj then
+		updateLocalProgress()
+		if pendingRedeem[Path] or allDone() then
 			if now - LastRedeem >= CONFIG.REDEEM_RETRY then
 				LastRedeem = now
 				if tryRedeem() then
@@ -656,22 +819,18 @@ local function driver()
 					continue
 				end
 			end
+		end
+		local i, obj = currentObjective()
+		if not obj then
 			task.wait(0.2)
 			continue
-		end
-		if now - LastProgressAt >= CONFIG.STALL_REDEEM then
-			LastProgressAt = now
-			if tryRedeem() then
-				task.wait(0.2)
-				continue
-			end
 		end
 		if obj.T == "Train" then
 			driveTrain(obj)
 		elseif obj.T == "Mob" then
 			driveMob(obj)
 		elseif obj.T == "Summon" then
-			driveSummon()
+			driveSummon(i)
 		else
 			task.wait(CONFIG.TICK)
 		end
@@ -682,9 +841,10 @@ end
 
 task.spawn(function()
 	while true do
-		if Running then
+		if Running and Line then
 			refreshTotals()
 			syncFromTracking()
+			updateLocalProgress()
 		end
 		task.wait(CONFIG.STAT_POLL)
 	end
@@ -693,6 +853,7 @@ end)
 local M = {}
 M.Lines = {}
 M.CONFIG = CONFIG
+M.Combat = Combat
 M.Totals = Totals
 
 function M.RegisterLine(name, data)
@@ -721,14 +882,13 @@ function M.Start(name)
 	Message = nil
 	Path = nil
 	Quest = nil
+	Progress = {}
+	Baseline = {}
+	SeenObjectives = {}
+	TrackingRef = nil
 	State = "starting"
 	StartOk = false
 	refreshTotals()
-	local path = trackedEntry()
-	if path then
-		adoptPath(path)
-		syncFromTracking()
-	end
 	Thread = task.spawn(driver)
 end
 
@@ -769,6 +929,11 @@ function M.GetStatus()
 			if Line.Completed[Line.Prefix .. "." .. suffix] then redeemed += 1 end
 		end
 	end
+	local pinned = false
+	if TrackingRef and Path then
+		local ok, entry = pcall(function() return TrackingRef[Path] end)
+		pinned = ok and entry ~= nil
+	end
 	return {
 		Running = Running,
 		Line = LineName,
@@ -780,6 +945,7 @@ function M.GetStatus()
 		Total = total,
 		Runtime = Running and (tick() - StartedAt) or 0,
 		Message = Message,
+		Tracked = pinned,
 	}
 end
 
