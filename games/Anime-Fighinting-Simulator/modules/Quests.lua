@@ -18,12 +18,15 @@ local CONFIG = {
 	MOB_ALIASES = {
 		Saiyan = { "Sayadin" },
 	},
+	SPECIAL_KINDS = { "Stand", "Nen", "Fruit" },
 	DEBUG = false,
 }
 
 local Combat = {
 	UseM1 = true,
 	UseSkills = false,
+	SpecialKind = "Stand",
+	SpecialSlot = 0,
 	Skills = {},
 	SkillInterval = 1.5,
 	SkillHold = 0.1,
@@ -121,8 +124,8 @@ local Path = nil
 local Quest = nil
 local CurIdx = 0
 local Progress = {}
+local ServerProgress = {}
 local Baseline = {}
-local SeenObjectives = {}
 local TrackingMeta = setmetatable({}, { __mode = "k" })
 local BestPath = nil
 local BestEntry = nil
@@ -140,6 +143,8 @@ local LastProgressAt = 0
 local LastAttack = 0
 local LastSkill = 0
 local SkillIndex = 0
+local LastSpecialKey = nil
+local LastSpecialAt = 0
 local LockedModel = nil
 local LockedId = nil
 local LockedMob = nil
@@ -193,6 +198,10 @@ local function ingestStats(pd)
 			if not old or v > old then Totals[name] = v end
 		end
 	end
+end
+
+local function refreshTotals()
+	eachPlayerData(ingestStats)
 end
 
 local function indexOfSuffix(suffix)
@@ -412,7 +421,9 @@ local function setQuest(i)
 		Message = "missing quest data for " .. Path
 		Quest = { Name = Path, Obj = {} }
 	end
+	refreshTotals()
 	Progress = {}
+	ServerProgress = {}
 	Baseline = {}
 	for j, obj in ipairs(Quest.Obj) do
 		if obj.T == "Train" then
@@ -424,6 +435,7 @@ local function setQuest(i)
 	LockedId = nil
 	LockedMob = nil
 	SpawnerCache = {}
+	LastSpecialKey = nil
 	StartOk = true
 	LastStart = 0
 	LastRedeem = 0
@@ -458,23 +470,22 @@ end
 local function readEntry(entry)
 	local objs = type(entry) == "table" and entry.Objectives or nil
 	if type(objs) ~= "table" or not Quest then return end
-	local nonEmpty = next(objs) ~= nil
-	if nonEmpty then SeenObjectives[Path] = true end
-	if not (nonEmpty or SeenObjectives[Path]) then return end
+	if next(objs) == nil then return end
 	for i, obj in ipairs(Quest.Obj) do
 		local o = objs[i]
 		if o == nil then o = objs[tostring(i)] end
 		if type(o) == "table" then
 			local p = math.min(tonumber(o.Progress) or 0, obj.N)
-			Progress[i] = p
-			if obj.T == "Train" and Totals[obj.Stat] then
-				Baseline[i] = Totals[obj.Stat] - p
+			if ServerProgress[i] ~= p then
+				ServerProgress[i] = p
+				Progress[i] = p
+				if obj.T == "Train" and Totals[obj.Stat] then
+					Baseline[i] = Totals[obj.Stat] - p
+				end
+				LastProgressAt = os.clock()
 			end
-		elseif o == nil then
-			Progress[i] = obj.N
 		end
 	end
-	LastProgressAt = os.clock()
 end
 
 local function refreshSelection()
@@ -703,12 +714,14 @@ local function finishCurrent()
 	LockedId = nil
 	LockedMob = nil
 	SpawnerCache = {}
+	LastSpecialKey = nil
 	CurIdx = 0
 	unequip()
 	stopHold()
 	Path = nil
 	Quest = nil
 	Progress = {}
+	ServerProgress = {}
 	Baseline = {}
 	BestPath = nil
 	BestEntry = nil
@@ -744,9 +757,9 @@ Zap.autoQuestEvent.setCallback(function(ev)
 		end
 	elseif ev.kind == "Restarted" then
 		Progress = {}
+		ServerProgress = {}
 		Baseline = {}
 		if ev.questPath then
-			SeenObjectives[ev.questPath] = nil
 			Line.Completed[ev.questPath] = nil
 		end
 	elseif ev.kind == "NextStarted" then
@@ -981,6 +994,23 @@ local function huntCFrame(pos, look)
 	return CFrame.lookAt(at, pos)
 end
 
+local function ensureSpecial()
+	if not Combat.UseSkills or #Combat.Skills == 0 then return end
+	local kind = Combat.SpecialKind
+	if not kind or kind == "" then return end
+	local slot = Combat.SpecialSlot or 0
+	local key = kind .. ":" .. tostring(slot)
+	local now = os.clock()
+	if LastSpecialKey == key and now - LastSpecialAt < 10 then return end
+	LastSpecialKey = key
+	LastSpecialAt = now
+	pcall(function()
+		Zap.selectSpecialSlot.fire({ kind = kind, slotIndex = slot })
+		Zap.sendEvents()
+	end)
+	dbg("special selected", kind, slot)
+end
+
 local function driveMob(obj)
 	if LockedModel and not LockedModel.Parent then
 		lockedDeath()
@@ -1029,6 +1059,7 @@ local function driveMob(obj)
 			Zap.sendEvents()
 		end)
 	end
+	ensureSpecial()
 	if Combat.UseSkills and #Combat.Skills > 0 and now - LastSkill >= Combat.SkillInterval then
 		LastSkill = now
 		SkillIndex = (SkillIndex % #Combat.Skills) + 1
@@ -1190,8 +1221,8 @@ function M.Start(name)
 	Quest = nil
 	CurIdx = 0
 	Progress = {}
+	ServerProgress = {}
 	Baseline = {}
-	SeenObjectives = {}
 	TrackingMeta = setmetatable({}, { __mode = "k" })
 	BestPath = nil
 	BestEntry = nil
@@ -1200,6 +1231,7 @@ function M.Start(name)
 	LockedMob = nil
 	SpawnerCache = {}
 	DeadSeen = {}
+	LastSpecialKey = nil
 	State = "starting"
 	StartOk = false
 	poll()
@@ -1216,6 +1248,7 @@ function M.Stop()
 	LockedId = nil
 	LockedMob = nil
 	SpawnerCache = {}
+	LastSpecialKey = nil
 	stopHold()
 	unequip()
 	State = "idle"
@@ -1274,6 +1307,7 @@ genv.__InfinityQuestCleanup = function()
 	LockedModel = nil
 	LockedId = nil
 	LockedMob = nil
+	LastSpecialKey = nil
 	stopHold()
 	unequip()
 end
