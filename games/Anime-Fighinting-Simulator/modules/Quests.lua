@@ -8,7 +8,6 @@ local CONFIG = {
 	FOLLOW_RETRY = 5,
 	SUMMON_RETRY = 8,
 	PROBE_TIMEOUT = 1,
-	SPAWNER_WAIT = 6,
 	SPAWNER_OFFSET = Vector3.new(0, 6, 0),
 	HIT_FLAG = 0,
 	AREA_OFFSET = Vector3.new(0, 5, 0),
@@ -114,8 +113,8 @@ local LastProgressAt = 0
 local LastAttack = 0
 local LastSkill = 0
 local SkillIndex = 0
-local SpawnerIndex = 1
-local SpawnerAt = 0
+local LockedModel = nil
+local LockedId = nil
 local pendingRedeem = {}
 local Entities = {}
 local Targeted = {}
@@ -359,8 +358,8 @@ local function setQuest(i)
 		end
 	end
 	SummonTried = false
-	SpawnerIndex = 1
-	SpawnerAt = os.clock()
+	LockedModel = nil
+	LockedId = nil
 	StartOk = true
 	LastStart = 0
 	LastRedeem = 0
@@ -551,6 +550,7 @@ Zap.despawnEntities.setCallback(function(ids)
 		end
 		Targeted[id] = nil
 		Entities[id] = nil
+		if LockedId == id then LockedId = nil end
 	end
 end)
 
@@ -613,6 +613,8 @@ end)
 local function finishCurrent()
 	if Path then Line.Completed[Path] = true end
 	pendingRedeem = {}
+	LockedModel = nil
+	LockedId = nil
 	unequip()
 	stopHold()
 	Path = nil
@@ -790,66 +792,80 @@ local function driveTrain(obj)
 	end
 end
 
-local function nearestEntity(mobName)
-	local char = Players.LocalPlayer.Character
-	local root = char and char:FindFirstChild("HumanoidRootPart")
-	local origin = root and root.Position or Vector3.zero
-	local best, bestDist
-	for _, e in pairs(Entities) do
-		local pos = entityPos(e)
-		if pos and e.Hp > 0 and typeMatch(e.Type, mobName) then
-			local d = (pos - origin).Magnitude
-			if not bestDist or d < bestDist then
-				best, bestDist = e, d
-			end
-		end
-	end
-	return best
-end
-
-local function findSpawners(mobName)
+local function findSpawner(mobName)
 	local folder = Workspace:FindFirstChild("MobSpawners")
-	if not folder then return {} end
-	local char = Players.LocalPlayer.Character
-	local root = char and char:FindFirstChild("HumanoidRootPart")
-	local origin = root and root.Position or Vector3.zero
-	local list = {}
-	for _, d in ipairs(folder:GetDescendants()) do
-		if (d:IsA("BasePart") or d:IsA("Model")) and typeMatch(d.Name, mobName) then
-			local pos
-			if d:IsA("Model") then
-				local ok, piv = pcall(function() return d:GetPivot() end)
-				if ok then pos = piv.Position end
-			else
-				pos = d.Position
-			end
-			if pos then
-				local dup = false
-				for _, s in ipairs(list) do
-					if d:IsDescendantOf(s.Inst) then dup = true break end
-				end
-				if not dup then
-					list[#list + 1] = { Inst = d, Pos = pos, Dist = (pos - origin).Magnitude }
-				end
+	if not folder then return nil end
+	local inst = folder:FindFirstChild(mobName, true)
+	if not inst then
+		for _, d in ipairs(folder:GetDescendants()) do
+			if typeMatch(d.Name, mobName) then
+				inst = d
+				break
 			end
 		end
 	end
-	table.sort(list, function(a, b) return a.Dist < b.Dist end)
-	return list
+	if not inst then return nil end
+	if inst:IsA("BasePart") then return inst.Position end
+	if inst:IsA("Model") then
+		local ok, piv = pcall(function() return inst:GetPivot() end)
+		if ok then return piv.Position end
+	end
+	return nil
 end
 
-local function huntCFrame(e)
-	local pos = entityPos(e)
-	if not pos then return nil end
+local function findClientModel(mobName)
+	local folder = Workspace:FindFirstChild("ClientEntities")
+	if not folder then return nil end
+	local exact = folder:FindFirstChild(mobName)
+	if exact and exact:IsA("Model") then return exact end
+	for _, m in ipairs(folder:GetChildren()) do
+		if m:IsA("Model") and typeMatch(m.Name, mobName) then return m end
+	end
+	return nil
+end
+
+local function resolveId(model, mobName)
+	if LockedId then
+		local e = Entities[LockedId]
+		if e and e.Model == model then return LockedId end
+		LockedId = nil
+	end
+	for id, e in pairs(Entities) do
+		if e.Model == model then
+			LockedId = id
+			return id
+		end
+	end
+	local ok, piv = pcall(function() return model:GetPivot() end)
+	if ok then
+		local best, bestDist
+		for id, e in pairs(Entities) do
+			if e.Hp > 0 and typeMatch(e.Type, mobName) then
+				local ep = entityPos(e)
+				if ep then
+					local d = (ep.Position - piv.Position).Magnitude
+					if d < 15 and (not bestDist or d < bestDist) then
+						best, bestDist = id, d
+					end
+				end
+			end
+		end
+		if best then
+			LockedId = best
+			return best
+		end
+	end
+	return nil
+end
+
+local function huntCFrame(pos, look)
 	local off
 	if Combat.Position == "Above" then
 		off = Vector3.new(0, Combat.Offset, 0)
 	elseif Combat.Position == "Below" then
 		off = Vector3.new(0, -Combat.Offset, 0)
 	else
-		local rot = Zap.rotationCFrames[(e.Rot or 0) + 1]
-		local look = rot and rot.LookVector or Vector3.new(0, 0, 1)
-		if look.Magnitude < 0.01 then look = Vector3.new(0, 0, 1) end
+		if not look or look.Magnitude < 0.01 then look = Vector3.new(0, 0, 1) end
 		off = -look.Unit * Combat.Offset
 	end
 	local at = pos + off
@@ -857,42 +873,58 @@ local function huntCFrame(e)
 end
 
 local function driveMob(obj)
-	local target = nearestEntity(obj.Mob)
-	if not target then
-		local spawners = findSpawners(obj.Mob)
-		if #spawners == 0 then
+	if LockedModel and not LockedModel.Parent then
+		if LockedId then countKill(LockedId) end
+		LockedModel = nil
+		LockedId = nil
+	end
+	if not LockedModel then
+		local spPos = findSpawner(obj.Mob)
+		if not spPos then
 			stopHold()
 			Message = "no spawner for " .. obj.Mob
-			task.wait(1)
+			task.wait(0.5)
 			return
 		end
-		if SpawnerIndex > #spawners then SpawnerIndex = 1 end
-		local sp = spawners[SpawnerIndex]
-		holdTo("spawner" .. sp.Inst:GetFullName(), function()
-			return CFrame.new(sp.Pos + CONFIG.SPAWNER_OFFSET)
+		holdTo("spawner:" .. obj.Mob, function()
+			return CFrame.new(spPos + CONFIG.SPAWNER_OFFSET)
 		end)
-		Message = "waiting for " .. obj.Mob .. " at spawner " .. SpawnerIndex .. "/" .. #spawners
-		if os.clock() - SpawnerAt >= CONFIG.SPAWNER_WAIT then
-			SpawnerAt = os.clock()
-			SpawnerIndex += 1
+		local model = findClientModel(obj.Mob)
+		if model then
+			LockedModel = model
+			LockedId = nil
+			dbg("locked", model:GetFullName())
+		else
+			Message = "waiting for " .. obj.Mob .. " spawn"
+			task.wait(CONFIG.TICK)
+			return
 		end
-		task.wait(CONFIG.TICK)
-		return
 	end
-	local id = target.Id
-	holdTo("mob" .. id, function()
-		local e = Entities[id]
-		if not e then return nil end
-		return huntCFrame(e)
+	local model = LockedModel
+	holdTo(model, function()
+		if not model.Parent then return nil end
+		local ok, piv = pcall(function() return model:GetPivot() end)
+		if not ok then return nil end
+		return huntCFrame(piv.Position, piv.LookVector)
 	end)
+	if Combat.UseM1 and Equipped ~= "Strength" then
+		unequip()
+		EquipFn("Strength", true)
+		Equipped = "Strength"
+	end
 	local now = os.clock()
-	if Combat.UseM1 and now - LastAttack >= CONFIG.ATTACK_INTERVAL then
-		LastAttack = now
-		Targeted[id] = { Type = target.Type, At = now }
-		pcall(function()
-			Zap.attemptHitMobs.fire({ id }, { CONFIG.HIT_FLAG })
-			Zap.sendEvents()
-		end)
+	local id = resolveId(model, obj.Mob)
+	if id then
+		if Combat.UseM1 and now - LastAttack >= CONFIG.ATTACK_INTERVAL then
+			LastAttack = now
+			Targeted[id] = { Type = obj.Mob, At = now }
+			pcall(function()
+				Zap.attemptHitMobs.fire({ id }, { CONFIG.HIT_FLAG })
+				Zap.sendEvents()
+			end)
+		end
+	else
+		Message = "waiting for " .. obj.Mob .. " entity id"
 	end
 	if Combat.UseSkills and #Combat.Skills > 0 and now - LastSkill >= Combat.SkillInterval then
 		LastSkill = now
@@ -1058,6 +1090,8 @@ function M.Start(name)
 	TrackingMeta = setmetatable({}, { __mode = "k" })
 	BestPath = nil
 	BestEntry = nil
+	LockedModel = nil
+	LockedId = nil
 	State = "starting"
 	StartOk = false
 	poll()
@@ -1070,6 +1104,8 @@ function M.Stop()
 		pcall(task.cancel, Thread)
 		Thread = nil
 	end
+	LockedModel = nil
+	LockedId = nil
 	stopHold()
 	unequip()
 	State = "idle"
@@ -1124,6 +1160,8 @@ genv.__InfinityQuestCleanup = function()
 		pcall(task.cancel, Thread)
 		Thread = nil
 	end
+	LockedModel = nil
+	LockedId = nil
 	stopHold()
 	unequip()
 end
