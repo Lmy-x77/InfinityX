@@ -88,7 +88,10 @@ local Quest = nil
 local Progress = {}
 local Baseline = {}
 local SeenObjectives = {}
-local TrackingRef = nil
+local TrackingMeta = {}
+local BestPath = nil
+local BestEntry = nil
+local BestTable = nil
 local State = "idle"
 local Message = nil
 local StartedAt = 0
@@ -158,38 +161,6 @@ local function refreshTotals()
 	end)
 end
 
-local function findLineTracking()
-	if not Line then return nil end
-	local prefix = Line.Prefix .. "."
-	local found
-	local function consider(t)
-		if found or type(t) ~= "table" then return end
-		local ok = pcall(function()
-			for k, v in pairs(t) do
-				if type(k) == "string" and k:sub(1, #prefix) == prefix and type(v) == "table" then
-					found = t
-					return
-				end
-			end
-		end)
-		if not ok then found = nil end
-	end
-	eachPlayerData(function(pd)
-		if found then return end
-		consider(pd)
-		consider(pd.Tracking)
-		if found then return end
-		for _, v in pairs(pd) do
-			if type(v) == "table" then
-				consider(v)
-				consider(v.Tracking)
-				if found then return end
-			end
-		end
-	end)
-	return found
-end
-
 local function indexOfSuffix(suffix)
 	if not Line then return nil end
 	for i, s in ipairs(Line.Order) do
@@ -202,33 +173,90 @@ local function suffixOf(path)
 	return path:sub(#Line.Prefix + 2)
 end
 
-local function trackedEntry()
-	if not Line then return nil end
+local function considerTable(t, now)
+	if type(t) ~= "table" or not Line then return end
 	local prefix = Line.Prefix .. "."
-	if TrackingRef then
-		local ok = pcall(function() return TrackingRef[Path or ""] end)
-		if not ok then TrackingRef = nil end
-	end
-	if not TrackingRef then
-		TrackingRef = findLineTracking()
-	end
-	if not TrackingRef then return nil end
-	local best, bestIdx, bestEntry
+	local keys = {}
 	local ok = pcall(function()
-		for k, v in pairs(TrackingRef) do
+		for k, v in pairs(t) do
 			if type(k) == "string" and k:sub(1, #prefix) == prefix and type(v) == "table" then
-				local i = indexOfSuffix(k:sub(#prefix + 1))
-				if i and (not bestIdx or i > bestIdx) then
-					best, bestIdx, bestEntry = k, i, v
-				end
+				keys[#keys + 1] = k
 			end
 		end
 	end)
 	if not ok then
-		TrackingRef = nil
-		return nil
+		TrackingMeta[t] = nil
+		return
 	end
-	return best, bestEntry
+	if #keys == 0 then return end
+	table.sort(keys)
+	local parts = {}
+	for _, k in ipairs(keys) do
+		local entry = t[k]
+		local objs = type(entry) == "table" and entry.Objectives or nil
+		local seg = k .. "="
+		if type(objs) == "table" then
+			local idxs = {}
+			for i in pairs(objs) do idxs[#idxs + 1] = i end
+			table.sort(idxs, function(a, b) return tostring(a) < tostring(b) end)
+			for _, i in ipairs(idxs) do
+				local o = objs[i]
+				seg ..= tostring(i) .. ":" .. tostring(type(o) == "table" and o.Progress or "?") .. ","
+			end
+		else
+			seg ..= "nil"
+		end
+		parts[#parts + 1] = seg
+	end
+	local sig = table.concat(parts, "|")
+	local meta = TrackingMeta[t]
+	if not meta then
+		TrackingMeta[t] = { sig = sig, changedAt = now }
+	elseif meta.sig ~= sig then
+		meta.sig = sig
+		meta.changedAt = now
+	end
+end
+
+local function collectTracking()
+	if not Line then return end
+	local now = os.clock()
+	eachPlayerData(function(pd)
+		considerTable(pd, now)
+		considerTable(pd.Tracking, now)
+		for _, v in pairs(pd) do
+			if type(v) == "table" then
+				considerTable(v.Tracking, now)
+			end
+		end
+	end)
+end
+
+local function selectTracking()
+	if not Line then return nil end
+	local prefix = Line.Prefix .. "."
+	local bestPath, bestEntry, bestTable, bestIdx, bestAt
+	for t, meta in pairs(TrackingMeta) do
+		local ok = pcall(function()
+			for k, v in pairs(t) do
+				if type(k) == "string" and k:sub(1, #prefix) == prefix and type(v) == "table" and not Line.Completed[k] then
+					local i = indexOfSuffix(k:sub(#prefix + 1))
+					if i then
+						local at = meta.changedAt or 0
+						if not bestIdx or i > bestIdx or (i == bestIdx and at > bestAt) then
+							bestPath, bestEntry, bestTable, bestIdx, bestAt = k, v, t, i, at
+						end
+					end
+				end
+			end
+		end)
+		if not ok then TrackingMeta[t] = nil end
+	end
+	return bestPath, bestEntry, bestTable
+end
+
+local function refreshBest()
+	BestPath, BestEntry, BestTable = selectTracking()
 end
 
 local function stopHold()
@@ -324,16 +352,16 @@ end
 
 local function syncFromTracking()
 	if not Line then return false end
-	local path, entry = trackedEntry()
-	if not path then return false end
-	if Path ~= path then
-		adoptPath(path)
+	refreshBest()
+	if not BestPath then return false end
+	if Path ~= BestPath then
+		adoptPath(BestPath)
 	end
-	local objs = entry.Objectives
+	local objs = type(BestEntry) == "table" and BestEntry.Objectives or nil
 	if type(objs) == "table" and Quest then
 		local nonEmpty = next(objs) ~= nil
-		if nonEmpty then SeenObjectives[path] = true end
-		if nonEmpty or SeenObjectives[path] then
+		if nonEmpty then SeenObjectives[BestPath] = true end
+		if nonEmpty or SeenObjectives[BestPath] then
 			for i, obj in ipairs(Quest.Obj) do
 				local o = objs[i]
 				if type(o) == "table" then
@@ -519,6 +547,9 @@ local function finishCurrent()
 	Quest = nil
 	Progress = {}
 	Baseline = {}
+	BestPath = nil
+	BestEntry = nil
+	BestTable = nil
 	local done = true
 	for _, s in ipairs(Line.Order) do
 		if not Line.Completed[Line.Prefix .. "." .. s] then
@@ -552,7 +583,10 @@ Zap.autoQuestEvent.setCallback(function(ev)
 	elseif ev.kind == "Restarted" then
 		Progress = {}
 		Baseline = {}
-		if ev.questPath then SeenObjectives[ev.questPath] = nil end
+		if ev.questPath then
+			SeenObjectives[ev.questPath] = nil
+			Line.Completed[ev.questPath] = nil
+		end
 	elseif ev.kind == "NextStarted" then
 		local path = ev.nextQuestPath or ev.questPath
 		if type(path) == "string" and path:sub(1, #prefix) == prefix then
@@ -574,12 +608,16 @@ local function tryRedeem()
 	if success then
 		pendingRedeem[Path] = nil
 		finishCurrent()
+		task.wait(0.25)
+		collectTracking()
 		return true
 	end
 	local m = tostring(msg or ""):lower()
 	if msg then Message = msg end
 	if m:find("already") and m:find("redeem") then
 		finishCurrent()
+		task.wait(0.25)
+		collectTracking()
 		return true
 	end
 	if Quest then
@@ -599,6 +637,7 @@ local function tryRedeem()
 end
 
 local function discover()
+	collectTracking()
 	if syncFromTracking() then return true end
 	local oldTimeout = Zap.CONFIG.CALL_TIMEOUT
 	Zap.CONFIG.CALL_TIMEOUT = CONFIG.PROBE_TIMEOUT
@@ -784,6 +823,8 @@ local function driver()
 		if not Path then
 			if not discover() then continue end
 		end
+		syncFromTracking()
+		if not Path then continue end
 		local now = os.clock()
 		if not StartOk and now - LastStart >= CONFIG.START_RETRY then
 			LastStart = now
@@ -805,8 +846,7 @@ local function driver()
 		end
 		if now - LastFollow >= CONFIG.FOLLOW_RETRY then
 			LastFollow = now
-			local pinned = TrackingRef and Path and TrackingRef[Path] ~= nil
-			if not pinned then
+			if BestPath ~= Path then
 				pcall(Zap.followQuest.call, Path)
 			end
 		end
@@ -843,6 +883,7 @@ task.spawn(function()
 	while true do
 		if Running and Line then
 			refreshTotals()
+			collectTracking()
 			syncFromTracking()
 			updateLocalProgress()
 		end
@@ -885,10 +926,14 @@ function M.Start(name)
 	Progress = {}
 	Baseline = {}
 	SeenObjectives = {}
-	TrackingRef = nil
+	TrackingMeta = {}
+	BestPath = nil
+	BestEntry = nil
+	BestTable = nil
 	State = "starting"
 	StartOk = false
 	refreshTotals()
+	collectTracking()
 	Thread = task.spawn(driver)
 end
 
@@ -905,6 +950,9 @@ function M.Stop()
 	Quest = nil
 	Line = nil
 	LineName = nil
+	BestPath = nil
+	BestEntry = nil
+	BestTable = nil
 end
 
 function M.GetStatus()
@@ -929,11 +977,6 @@ function M.GetStatus()
 			if Line.Completed[Line.Prefix .. "." .. suffix] then redeemed += 1 end
 		end
 	end
-	local pinned = false
-	if TrackingRef and Path then
-		local ok, entry = pcall(function() return TrackingRef[Path] end)
-		pinned = ok and entry ~= nil
-	end
 	return {
 		Running = Running,
 		Line = LineName,
@@ -945,7 +988,7 @@ function M.GetStatus()
 		Total = total,
 		Runtime = Running and (tick() - StartedAt) or 0,
 		Message = Message,
-		Tracked = pinned,
+		Tracked = BestPath ~= nil and BestPath == Path,
 	}
 end
 
