@@ -1,0 +1,785 @@
+local CONFIG = {
+	TICK = 0.1,
+	ATTACK_INTERVAL = 0.15,
+	ACTIVE_TRAIN_INTERVAL = 0.05,
+	STAT_POLL = 0.5,
+	REDEEM_RETRY = 2,
+	STALL_REDEEM = 15,
+	START_RETRY = 5,
+	HIT_FLAG = 0,
+	HUNT_OFFSET = Vector3.new(0, 0, 2),
+	AREA_OFFSET = Vector3.new(0, 5, 0),
+	MIN_AREA_STAT = 100,
+	DEBUG = false,
+}
+
+local function svc(name)
+	local ok, s = pcall(function() return cloneref(game:GetService(name)) end)
+	if ok then return s end
+	return game:GetService(name)
+end
+
+local Players = svc("Players")
+local RunService = svc("RunService")
+local Workspace = svc("Workspace")
+
+local genv = (getgenv and getgenv()) or _G
+local Zap = genv.ZapBypass
+if not Zap then
+	Zap = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/InfinityX/refs/heads/scripts/games/Anime-Fighinting-Simulator/modules/Zap.lua"))()
+end
+assert(type(Zap) == "table" and Zap.startQuest and Zap.redeemQuest, "Zap bypass failed to load")
+
+local Suffixes = { k = 1e3, m = 1e6, b = 1e9, t = 1e12, qd = 1e15, qn = 1e18, sx = 1e21, sp = 1e24, oc = 1e27, nd = 1e30, dc = 1e33, ud = 1e36, dd = 1e39 }
+
+local ConvertFn = type(Convert) == "function" and Convert or function(Value)
+	Value = tostring(Value):lower()
+	local Number = tonumber(Value:match("[%d%.]+")) or 0
+	local Suffix = Value:match("%a+")
+	if Suffix and Suffixes[Suffix] then
+		Number *= Suffixes[Suffix]
+	end
+	return Number
+end
+
+local statFlags = { Chakra = 1, Durability = 2, Strength = 4, Sword = 8, Agility = 16, Speed = 32 }
+
+local function defaultEquip(stat, state)
+	if not statFlags[stat] then return false end
+	local ok = pcall(function()
+		Zap.equipStat.fire({ statType = stat, state = state })
+		Zap.sendEvents()
+	end)
+	return ok
+end
+
+local function defaultPassive(stat)
+	if stat ~= "Agility" and stat ~= "Speed" then return false end
+	local ok = pcall(function()
+		Zap.trainPassiveStat.fire(stat)
+		Zap.sendEvents()
+	end)
+	return ok
+end
+
+local EquipFn = type(SetEquipStatus) == "function" and SetEquipStatus or defaultEquip
+local PassiveFn = type(TrainPassiveStat) == "function" and TrainPassiveStat or defaultPassive
+
+local DATA_KEY = Players.LocalPlayer.UserId .. "_PlayerData"
+local Totals = {}
+local Running = false
+local LineName = nil
+local Line = nil
+local Path = nil
+local Quest = nil
+local Progress = {}
+local State = "idle"
+local Message = nil
+local StartedAt = 0
+local Equipped = nil
+local SummonTried = false
+local StartOk = false
+local LastStart = 0
+local LastRedeem = 0
+local LastProgressAt = 0
+local LastAttack = 0
+local pendingRedeem = {}
+local Entities = {}
+local Targeted = {}
+local ChampionIds = {}
+local Thread = nil
+local HoldConn = nil
+local HoldFn = nil
+local HoldKey = nil
+
+local function dbg(...)
+	if CONFIG.DEBUG then print("[Quest]", ...) end
+end
+
+local function typeMatch(entityType, mobName)
+	local a = tostring(entityType):lower()
+	local b = tostring(mobName):lower()
+	return a == b or a:find(b, 1, true) ~= nil or b:find(a, 1, true) ~= nil
+end
+
+local function objectiveIndexForStat(stat)
+	if not Quest then return nil end
+	for i, obj in ipairs(Quest.Obj) do
+		if obj.T == "Train" and obj.Stat == stat then return i end
+	end
+	return nil
+end
+
+local function addProgress(i, amount)
+	if not Quest or not Quest.Obj[i] then return end
+	local obj = Quest.Obj[i]
+	local before = Progress[i] or 0
+	if before >= obj.N then return end
+	Progress[i] = math.min(before + amount, obj.N)
+	LastProgressAt = os.clock()
+end
+
+local function ingestStats(stats)
+	for name, info in pairs(stats) do
+		local v
+		if type(info) == "table" then
+			v = tonumber(info.Stat)
+		else
+			v = tonumber(info)
+		end
+		if v and v >= 0 then
+			local old = Totals[name]
+			if old and v > old and Running and State == "active" then
+				local i = objectiveIndexForStat(name)
+				if i then addProgress(i, v - old) end
+			end
+			if not old or v > old then Totals[name] = v end
+		end
+	end
+end
+
+local function eachPlayerData(fn)
+	if type(getgc) ~= "function" then return end
+	local ok, objects = pcall(getgc, true)
+	if not ok or type(objects) ~= "table" then return end
+	for _, obj in ipairs(objects) do
+		if type(obj) == "table" then
+			local ok2, data = pcall(function() return obj.data end)
+			if ok2 and type(data) == "table" then
+				local ok3, pd = pcall(function() return data[DATA_KEY] end)
+				if ok3 and type(pd) == "table" then
+					pcall(fn, pd)
+				end
+			end
+		end
+	end
+end
+
+local function refreshTotals()
+	eachPlayerData(function(pd)
+		if type(pd.Stats) == "table" then ingestStats(pd.Stats) end
+	end)
+end
+
+local function scanCompleted(line)
+	eachPlayerData(function(pd)
+		for _, value in pairs(pd) do
+			if type(value) == "table" then
+				local hasPath = false
+				for k in pairs(value) do
+					if type(k) == "string" and k:sub(1, #line.Prefix + 1) == line.Prefix .. "." then
+						hasPath = true
+						break
+					end
+				end
+				if hasPath then
+					for i, suffix in ipairs(line.Order) do
+						local path = line.Prefix .. "." .. suffix
+						local entry = value[path]
+						if entry ~= nil then
+							local later = false
+							for j = i + 1, #line.Order do
+								if value[line.Prefix .. "." .. line.Order[j]] ~= nil then
+									later = true
+									break
+								end
+							end
+							local done = entry == true
+							if type(entry) == "table" then
+								done = (entry.Completed or entry.Redeemed or entry.Claimed) and true or later
+							end
+							if done then line.Completed[path] = true end
+						end
+					end
+				end
+			end
+		end
+	end)
+end
+
+local function findChampionId()
+	if #ChampionIds > 0 then return ChampionIds[1] end
+	local found
+	eachPlayerData(function(pd)
+		if found then return end
+		for _, value in pairs(pd) do
+			if type(value) == "table" then
+				for _, entry in pairs(value) do
+					if type(entry) == "table" and type(entry.id) == "string" and type(entry.kind) == "string" then
+						found = entry.id
+						return
+					end
+				end
+			end
+		end
+	end)
+	return found
+end
+
+local function stopHold()
+	if HoldConn then
+		HoldConn:Disconnect()
+		HoldConn = nil
+	end
+	HoldKey = nil
+	HoldFn = nil
+end
+
+local function holdTo(key, fn)
+	HoldFn = fn
+	if HoldKey == key and HoldConn then return end
+	if HoldConn then HoldConn:Disconnect() end
+	HoldKey = key
+	HoldConn = RunService.Heartbeat:Connect(function()
+		if not Running or not HoldFn then return end
+		local ok, cf = pcall(HoldFn)
+		if not ok or not cf then return end
+		local char = Players.LocalPlayer.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if not root then return end
+		char:PivotTo(cf)
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end)
+end
+
+local function unequip()
+	if Equipped then
+		EquipFn(Equipped, false)
+		Equipped = nil
+	end
+end
+
+local function bestArea(stat)
+	local zones = Workspace:FindFirstChild("Zones")
+	local folder = zones and zones:FindFirstChild("Training")
+	if not folder then return nil end
+	local total = Totals[stat] or 0
+	if total < CONFIG.MIN_AREA_STAT then return nil end
+	local best
+	for _, part in ipairs(folder:GetChildren()) do
+		if part:IsA("BasePart") and part.Name:find(stat) then
+			local v = ConvertFn(part.Name:gsub("_" .. stat, ""))
+			if total >= v and (not best or v > best.Value) then
+				best = { Part = part, Value = v }
+			end
+		end
+	end
+	return best
+end
+
+local function countKill(id)
+	local t = Targeted[id]
+	if not t then return end
+	Targeted[id] = nil
+	if Running and State == "active" and Quest then
+		for i, obj in ipairs(Quest.Obj) do
+			if obj.T == "Mob" and typeMatch(t.Type, obj.Mob) then
+				addProgress(i, 1)
+				dbg("kill counted", t.Type, Progress[i], obj.N)
+				break
+			end
+		end
+	end
+end
+
+Zap.spawnEntities.setCallback(function(ids, types, models, positions, rotations, healths, maxHealths)
+	for i, id in ipairs(ids) do
+		local p = positions and positions[i]
+		Entities[id] = {
+			Id = id,
+			Type = (types and types[i]) or "",
+			Model = models and models[i],
+			Pos = p and Vector3.new(p.X, p.Y, p.Z) or nil,
+			Hp = (healths and healths[i]) or 0,
+			MaxHp = (maxHealths and maxHealths[i]) or 0,
+		}
+	end
+end)
+
+Zap.despawnEntities.setCallback(function(ids)
+	for _, id in ipairs(ids) do
+		local t = Targeted[id]
+		if t and os.clock() - (t.LastHit or 0) < 1.5 then
+			countKill(id)
+		end
+		Targeted[id] = nil
+		Entities[id] = nil
+	end
+end)
+
+Zap.replicateEntities.setCallback(function(pack)
+	if type(pack) ~= "table" then return end
+	for i, id in ipairs(pack.ids or {}) do
+		local e = Entities[id]
+		local p = pack.positions and pack.positions[i]
+		if e and p then e.Pos = Vector3.new(p.X, p.Y, p.Z) end
+	end
+end)
+
+Zap.replicateEntityHealths.setCallback(function(ids, vals)
+	for i, id in ipairs(ids) do
+		local e = Entities[id]
+		local hp = vals and vals[i]
+		if e and hp then
+			e.Hp = hp
+			if hp <= 0 and Targeted[id] then countKill(id) end
+		end
+	end
+end)
+
+Zap.approveChampionRoll.setCallback(function(list)
+	if type(list) ~= "table" then return end
+	for _, c in ipairs(list) do
+		if type(c) == "table" and type(c.id) == "string" then
+			ChampionIds[#ChampionIds + 1] = c.id
+		end
+	end
+end)
+
+local function setQuest(i)
+	local suffix = Line.Order[i]
+	Path = Line.Prefix .. "." .. suffix
+	Quest = Line.Quests[suffix]
+	if not Quest then
+		Message = "missing quest data for " .. Path
+		Quest = { Name = Path, Obj = {} }
+	end
+	Progress = {}
+	SummonTried = false
+	StartOk = false
+	LastStart = 0
+	LastRedeem = 0
+	LastProgressAt = os.clock()
+	pendingRedeem = {}
+	unequip()
+	stopHold()
+	State = "starting"
+	dbg("quest set", Path, Quest.Name)
+end
+
+local function advance()
+	for i, suffix in ipairs(Line.Order) do
+		local path = Line.Prefix .. "." .. suffix
+		if not Line.Completed[path] then
+			setQuest(i)
+			return true
+		end
+	end
+	Path = nil
+	Quest = nil
+	State = "done"
+	Message = "line complete"
+	return false
+end
+
+local function currentObjective()
+	if not Quest then return nil end
+	for i, obj in ipairs(Quest.Obj) do
+		if (Progress[i] or 0) < obj.N then return i, obj end
+	end
+	return nil
+end
+
+Zap.notifyQuestCompleted.setCallback(function(path)
+	if type(path) == "string" then
+		pendingRedeem[path] = true
+		dbg("notifyQuestCompleted", path)
+	end
+end)
+
+Zap.autoQuestEvent.setCallback(function(ev)
+	if type(ev) ~= "table" then return end
+	if ev.message then Message = ev.message end
+	dbg("autoQuestEvent", ev.kind, ev.questPath, ev.nextQuestPath)
+	if ev.kind == "Completed" and ev.questPath then
+		pendingRedeem[ev.questPath] = true
+	elseif ev.kind == "LineComplete" then
+		if Running then State = "done" end
+	elseif ev.kind == "Restarted" then
+		Progress = {}
+	elseif ev.kind == "NextStarted" and Running and Line then
+		local path = ev.nextQuestPath or ev.questPath
+		if type(path) == "string" and path:sub(1, #Line.Prefix + 1) == Line.Prefix .. "." then
+			local suffix = path:sub(#Line.Prefix + 2)
+			for i, s in ipairs(Line.Order) do
+				if s == suffix then
+					setQuest(i)
+					break
+				end
+			end
+		end
+	end
+end)
+
+local function redeemCurrent()
+	State = "redeeming"
+	local ok, msg = Zap.redeemQuest.call(Path)
+	dbg("redeem", Path, ok, msg)
+	if ok then
+		Line.Completed[Path] = true
+		pendingRedeem[Path] = nil
+		unequip()
+		stopHold()
+		Path = nil
+		Quest = nil
+		State = "starting"
+		return true
+	end
+	if msg then Message = msg end
+	if Quest and not currentObjective() and #Quest.Obj > 0 then
+		local last = #Quest.Obj
+		Progress[last] = math.max((Progress[last] or 0) - 1, 0)
+	end
+	State = "active"
+	return false
+end
+
+local function nearestEntity(mobName)
+	local char = Players.LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local origin = root and root.Position or Vector3.zero
+	local best, bestDist
+	for _, e in pairs(Entities) do
+		if e.Pos and e.Hp > 0 and typeMatch(e.Type, mobName) then
+			local d = (e.Pos - origin).Magnitude
+			if not bestDist or d < bestDist then
+				best, bestDist = e, d
+			end
+		end
+	end
+	return best
+end
+
+local function driveTrain(obj)
+	local stat = obj.Stat
+	if stat == "Speed" or stat == "Agility" then
+		if Equipped then unequip() end
+		PassiveFn(stat)
+		local area = bestArea(stat)
+		if area then
+			holdTo(area.Part, function() return area.Part.CFrame + CONFIG.AREA_OFFSET end)
+		else
+			stopHold()
+		end
+		task.wait(CONFIG.TICK)
+		return
+	end
+	if Equipped ~= stat then
+		unequip()
+		EquipFn(stat, true)
+		Equipped = stat
+	end
+	if stat == "Sword" then
+		stopHold()
+		pcall(Zap.trainActiveStat.call)
+		task.wait(CONFIG.ACTIVE_TRAIN_INTERVAL)
+		return
+	end
+	local area = bestArea(stat)
+	if area then
+		holdTo(area.Part, function() return area.Part.CFrame + CONFIG.AREA_OFFSET end)
+		task.wait(CONFIG.TICK)
+	else
+		stopHold()
+		pcall(Zap.trainActiveStat.call)
+		task.wait(CONFIG.ACTIVE_TRAIN_INTERVAL)
+	end
+end
+
+local function driveMob(obj)
+	local target = nearestEntity(obj.Mob)
+	if not target then
+		stopHold()
+		Message = "waiting for " .. obj.Mob .. " spawn"
+		task.wait(0.3)
+		return
+	end
+	local id = target.Id
+	holdTo("mob" .. id, function()
+		local e = Entities[id]
+		if not e or not e.Pos then return nil end
+		return CFrame.new(e.Pos) + CONFIG.HUNT_OFFSET
+	end)
+	if os.clock() - LastAttack >= CONFIG.ATTACK_INTERVAL then
+		LastAttack = os.clock()
+		Targeted[id] = { LastHit = LastAttack, Type = target.Type }
+		pcall(function()
+			Zap.attemptHitMobs.fire({ id }, { CONFIG.HIT_FLAG })
+			Zap.sendEvents()
+		end)
+	end
+	task.wait(CONFIG.TICK)
+end
+
+local function driveSummon(i)
+	if SummonTried then
+		task.wait(0.3)
+		return
+	end
+	local id = findChampionId()
+	if not id then
+		pcall(function()
+			Zap.requestChampionRoll.fire()
+			Zap.sendEvents()
+		end)
+		local deadline = os.clock() + 5
+		while os.clock() < deadline and #ChampionIds == 0 do task.wait(0.2) end
+		id = ChampionIds[1] or findChampionId()
+	end
+	if id then
+		pcall(function()
+			Zap.toggleSummonChampion.fire(id)
+			Zap.sendEvents()
+		end)
+		addProgress(i, 1)
+		SummonTried = true
+	else
+		Message = "no champion available"
+		task.wait(1)
+	end
+end
+
+local function driver()
+	while Running do
+		if State == "done" then
+			task.wait(1)
+			continue
+		end
+		if not Line then break end
+		if not Path then
+			if not advance() then continue end
+		end
+		local now = os.clock()
+		if State == "starting" or (not StartOk and now - LastStart >= CONFIG.START_RETRY) then
+			LastStart = now
+			local ok, msg = Zap.startQuest.call(Path)
+			StartOk = ok == true
+			if msg then Message = msg end
+			pcall(Zap.followQuest.call, Path)
+			dbg("start", Path, ok, msg)
+			if State == "starting" then State = "active" end
+			LastProgressAt = os.clock()
+		end
+		if pendingRedeem[Path] then
+			if redeemCurrent() then
+				task.wait(0.2)
+				continue
+			end
+		end
+		local i, obj = currentObjective()
+		if not obj then
+			if now - LastRedeem >= CONFIG.REDEEM_RETRY then
+				LastRedeem = now
+				if redeemCurrent() then
+					task.wait(0.2)
+					continue
+				end
+			end
+			task.wait(0.2)
+			continue
+		end
+		if now - LastProgressAt >= CONFIG.STALL_REDEEM then
+			LastProgressAt = now
+			if redeemCurrent() then
+				task.wait(0.2)
+				continue
+			end
+		end
+		if obj.T == "Train" then
+			driveTrain(obj)
+		elseif obj.T == "Mob" then
+			driveMob(obj)
+		elseif obj.T == "Summon" then
+			driveSummon(i)
+		else
+			task.wait(CONFIG.TICK)
+		end
+	end
+	stopHold()
+	unequip()
+end
+
+task.spawn(function()
+	while true do
+		if Running then refreshTotals() end
+		task.wait(CONFIG.STAT_POLL)
+	end
+end)
+
+local M = {}
+M.Lines = {}
+M.CONFIG = CONFIG
+M.Totals = Totals
+
+function M.RegisterLine(name, data)
+	assert(type(name) == "string" and type(data) == "table", "invalid line")
+	assert(type(data.Prefix) == "string" and type(data.Order) == "table" and type(data.Quests) == "table", "invalid line data")
+	data.Completed = data.Completed or {}
+	M.Lines[name] = data
+end
+
+function M.GetLines()
+	local names = {}
+	for name in pairs(M.Lines) do names[#names + 1] = name end
+	table.sort(names)
+	return names
+end
+
+function M.Start(name)
+	M.Stop()
+	local line = M.Lines[name]
+	assert(line, "unknown quest line: " .. tostring(name))
+	if type(StopFarm) == "function" then pcall(StopFarm) end
+	LineName = name
+	Line = line
+	Running = true
+	StartedAt = tick()
+	Message = nil
+	Path = nil
+	Quest = nil
+	State = "starting"
+	refreshTotals()
+	scanCompleted(line)
+	Thread = task.spawn(driver)
+end
+
+function M.Stop()
+	Running = false
+	if Thread then
+		pcall(task.cancel, Thread)
+		Thread = nil
+	end
+	stopHold()
+	unequip()
+	State = "idle"
+	Path = nil
+	Quest = nil
+	Line = nil
+	LineName = nil
+end
+
+function M.GetStatus()
+	local objectives = {}
+	if Quest then
+		for i, obj in ipairs(Quest.Obj) do
+			local label
+			if obj.T == "Train" then
+				label = obj.Stat
+			elseif obj.T == "Mob" then
+				label = "Kill " .. obj.Mob
+			else
+				label = "Summon Champion"
+			end
+			objectives[#objectives + 1] = { Label = label, Done = Progress[i] or 0, Need = obj.N }
+		end
+	end
+	local redeemed, total = 0, 0
+	if Line then
+		total = #Line.Order
+		for _, suffix in ipairs(Line.Order) do
+			if Line.Completed[Line.Prefix .. "." .. suffix] then redeemed += 1 end
+		end
+	end
+	return {
+		Running = Running,
+		Line = LineName,
+		Path = Path,
+		Name = Quest and Quest.Name or nil,
+		State = State,
+		Objectives = objectives,
+		Redeemed = redeemed,
+		Total = total,
+		Runtime = Running and (tick() - StartedAt) or 0,
+		Message = Message,
+	}
+end
+
+local function T(stat, n) return { T = "Train", Stat = stat, N = n } end
+local function MB(mob, n) return { T = "Mob", Mob = mob, N = n } end
+local function SM(n) return { T = "Summon", N = n } end
+
+local INTER = { [9] = "9.1", [15] = "15.1", [20] = "20.1", [27] = "27.1", [33] = "33.1", [38] = "38.1", [43] = "43.1", [48] = "48.1" }
+local Order = {}
+for i = 1, 60 do
+	Order[#Order + 1] = tostring(i)
+	if INTER[i] then Order[#Order + 1] = INTER[i] end
+end
+
+M.RegisterLine("Boom", {
+	Prefix = "Main.Boom",
+	Order = Order,
+	Quests = {
+		["1"] = { Name = "First Steps", Obj = { T("Strength", 5) } },
+		["2"] = { Name = "Building Strength", Obj = { T("Strength", 10) } },
+		["3"] = { Name = "Inner Power", Obj = { T("Chakra", 20) } },
+		["4"] = { Name = "The Blade", Obj = { T("Sword", 20) } },
+		["5"] = { Name = "Iron Body", Obj = { T("Durability", 20) } },
+		["6"] = { Name = "A New Ally", Obj = { SM(1) } },
+		["7"] = { Name = "Flow Like Water", Obj = { T("Speed", 20), T("Agility", 20) } },
+		["8"] = { Name = "Rising Force", Obj = { T("Strength", 100) } },
+		["9"] = { Name = "Energy Unleashed", Obj = { T("Chakra", 100) } },
+		["9.1"] = { Name = "Street Scuffle", Obj = { MB("Thug", 3) } },
+		["10"] = { Name = "Steel Resolve", Obj = { T("Durability", 100) } },
+		["11"] = { Name = "Sharpened Edge", Obj = { T("Sword", 100) } },
+		["12"] = { Name = "Quickstep", Obj = { T("Speed", 500) } },
+		["13"] = { Name = "Taking Flight", Obj = { T("Agility", 250), T("Chakra", 500) } },
+		["14"] = { Name = "Invisible Armor", Obj = { T("Durability", 500) } },
+		["15"] = { Name = "Titan Slayer", Obj = { T("Sword", 500) } },
+		["15.1"] = { Name = "Kumo", Obj = { MB("Kumo", 1) } },
+		["16"] = { Name = "Crushing Power", Obj = { T("Strength", 1000) } },
+		["17"] = { Name = "Gathering Energy", Obj = { T("Chakra", 5000) } },
+		["18"] = { Name = "Onigiri", Obj = { T("Sword", 5000) } },
+		["19"] = { Name = "Hardened Core", Obj = { T("Durability", 5000) } },
+		["20"] = { Name = "Focused Energy", Obj = { T("Chakra", 10000) } },
+		["20.1"] = { Name = "Ghouls in Trouble", Obj = { MB("Commissioner", 5) } },
+		["21"] = { Name = "Sixth Sense", Obj = { T("Durability", 5000), T("Speed", 5000) } },
+		["22"] = { Name = "Soul of the Blade", Obj = { T("Strength", 10000), T("Sword", 10000) } },
+		["23"] = { Name = "Reinforced Spirit", Obj = { T("Durability", 50000) } },
+		["24"] = { Name = "Surging Chakra", Obj = { T("Chakra", 50000) } },
+		["25"] = { Name = "Flying Slash", Obj = { T("Sword", 50000) } },
+		["26"] = { Name = "Rising Might", Obj = { T("Strength", 50000) } },
+		["27"] = { Name = "Blazing Momentum", Obj = { T("Speed", 50000), T("Agility", 50000) } },
+		["27.1"] = { Name = "Shinobi Takedown", Obj = { MB("SandNinja", 5) } },
+		["28"] = { Name = "Overwhelming Force", Obj = { T("Strength", 100000) } },
+		["29"] = { Name = "Hero's Trial", Obj = { T("Sword", 100000) } },
+		["30"] = { Name = "Invisible Armor", Obj = { T("Durability", 100000) } },
+		["31"] = { Name = "Rapid Slash", Obj = { T("Sword", 500000), T("Speed", 500000) } },
+		["32"] = { Name = "Charged Focus", Obj = { T("Chakra", 500000) } },
+		["33"] = { Name = "Normal Punch", Obj = { T("Strength", 500000), T("Durability", 500000) } },
+		["33.1"] = { Name = "Pirate Plunder", Obj = { MB("Pirate", 5) } },
+		["34"] = { Name = "Worldbreaker Energy", Obj = { T("Chakra", 1000000) } },
+		["35"] = { Name = "Cataclysm", Obj = { T("Durability", 1000000), T("Strength", 1000000) } },
+		["36"] = { Name = "Executioner Blade", Obj = { T("Sword", 1000000), T("Chakra", 1000000) } },
+		["37"] = { Name = "Rising Slash", Obj = { T("Durability", 5000000), T("Chakra", 5000000), T("Strength", 5000000) } },
+		["38"] = { Name = "Gate Unlocked", Obj = { T("Durability", 10000000), T("Strength", 10000000) } },
+		["38.1"] = { Name = "Alien Rampage", Obj = { MB("Saiyan", 5) } },
+		["39"] = { Name = "Unshaken Power", Obj = { T("Durability", 100000000), T("Strength", 100000000) } },
+		["40"] = { Name = "Dragon's Breath", Obj = { T("Chakra", 100000000) } },
+		["41"] = { Name = "Awakened Warrior", Obj = { T("Chakra", 1e9), T("Strength", 1e9), T("Durability", 1e9) } },
+		["42"] = { Name = "Susanoo", Obj = { T("Durability", 1e11), T("Chakra", 1e11), T("Strength", 1e11) } },
+		["43"] = { Name = "Fallen Down", Obj = { T("Durability", 1e12), T("Chakra", 1e12), T("Strength", 1e12) } },
+		["43.1"] = { Name = "Curse Showdown", Obj = { MB("Sorcerer", 5) } },
+		["44"] = { Name = "Divergent Descent", Obj = { T("Chakra", 1e14), T("Strength", 1e14) } },
+		["45"] = { Name = "Vessel", Obj = { T("Durability", 1e14) } },
+		["46"] = { Name = "Black Flash", Obj = { T("Chakra", 1e15), T("Strength", 1e15) } },
+		["47"] = { Name = "Heavenly Restriction", Obj = { T("Durability", 1e15) } },
+		["48"] = { Name = "Strongest Warrior", Obj = { T("Chakra", 1e17) } },
+		["48.1"] = { Name = "Goblins", Obj = { MB("Goblin", 15) } },
+		["49"] = { Name = "Dragon Fist", Obj = { T("Strength", 1e17), T("Durability", 1e17) } },
+		["50"] = { Name = "God's Wrath", Obj = { T("Strength", 1e18), T("Durability", 1e18), T("Chakra", 1e18) } },
+		["51"] = { Name = "100%", Obj = { T("Strength", 1e20), T("Chakra", 1e20), T("Durability", 1e20) } },
+		["52"] = { Name = "Marines", Obj = { MB("Marine", 15) } },
+		["53"] = { Name = "Zoltraak", Obj = { T("Strength", 5e20), T("Chakra", 5e20), T("Durability", 5e20) } },
+		["54"] = { Name = "Hollow Slayer", Obj = { MB("Hollow", 12) } },
+		["55"] = { Name = "Spiritual Pressure", Obj = { T("Strength", 1e21), T("Chakra", 1e21), T("Sword", 1e21) } },
+		["56"] = { Name = "Menos Grande", Obj = { MB("Menos", 10) } },
+		["57"] = { Name = "Hollow Mode", Obj = { T("Strength", 3e21), T("Durability", 3e21), T("Sword", 3e21) } },
+		["58"] = { Name = "Enemy of the Hidden Leaf", Obj = { MB("WhitePlant", 12) } },
+		["59"] = { Name = "Final Gate Kick", Obj = { T("Durability", 5e22), T("Strength", 5e22) } },
+		["60"] = { Name = "Planetary Sphere", Obj = { T("Chakra", 5e22) } },
+	},
+})
+
+genv.InfinityQuest = M
+return M
