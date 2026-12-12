@@ -9569,10 +9569,8 @@ function Library:CreateWindow(WindowInfo)
             })
 
             --// Tab Container \\--
-            TabContainer = New("CanvasGroup", {
+            TabContainer = New("Frame", {
                 BackgroundTransparency = 1,
-                BorderSizePixel = 0,
-                GroupTransparency = 1,
                 Size = UDim2.fromScale(1, 1),
                 Visible = false,
                 Parent = Container,
@@ -10576,10 +10574,6 @@ function Library:CreateWindow(WindowInfo)
             return Tab:AddTabbox({ Side = 2, Name = Name })
         end
 
-        Library._TabCounter = (Library._TabCounter or 0) + 1
-        Tab.Index = Library._TabCounter
-        local TabSwitchToken = 0
-
         local NavAnim = TweenInfo.new(NavigationConfig.AnimationTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
         function Tab:Hover(Hovering)
@@ -10600,76 +10594,47 @@ function Library:CreateWindow(WindowInfo)
         end
 
         function Tab:Show()
-            if Library.ActiveTab == Tab and TabContainer.Visible then
-                return
+            if Library.ActiveTab then
+                Library.ActiveTab:Hide()
             end
-
-            local Previous = Library.ActiveTab
-            local Direction = 1
-            if Previous and Previous.Index then
-                Direction = Tab.Index >= Previous.Index and 1 or -1
-            end
-
-            if Previous then
-                Previous:Hide(Direction)
-            end
-
-            TabSwitchToken += 1
 
             TweenService:Create(TabButton, NavAnim, {
                 BackgroundTransparency = 0.92,
             }):Play()
-            TweenService:Create(
-                TabIndicator,
-                TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
-                {
-                    BackgroundTransparency = 0,
-                    Size = UDim2.fromOffset(NavigationConfig.IndicatorWidth, NavigationConfig.IconSize + 10),
-                }
-            ):Play()
+            TweenService:Create(TabIndicator, NavAnim, {
+                BackgroundTransparency = 0,
+                Size = UDim2.fromOffset(NavigationConfig.IndicatorWidth, NavigationConfig.IconSize + 10),
+            }):Play()
             if TabIcon then
                 TweenService:Create(TabIcon, NavAnim, {
                     ImageTransparency = NavigationConfig.ActiveIconTransparency,
                 }):Play()
             end
 
-            local SwitchScale = TabScroll:FindFirstChildOfClass("UIScale") or New("UIScale", { Parent = TabScroll })
-
-            if Tab._SwitchTween then
-                Tab._SwitchTween:Cancel()
-            end
-
-            TabContainer.GroupTransparency = 1
-            TabScroll.Position = UDim2.fromOffset(0, 16 * Direction)
-            SwitchScale.Scale = 0.98
             TabContainer.Visible = true
             Tab:RefreshSides()
 
             Library.ActiveTab = Tab
 
-            local Delay = Previous and 0.07 or 0
-            local MoveInfo = TweenInfo.new(0.36, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, Delay)
+            if Tab._SwitchTween then
+                Tab._SwitchTween:Cancel()
+            end
 
-            Tab._SwitchTween = TweenService:Create(TabScroll, MoveInfo, { Position = UDim2.fromOffset(0, 0) })
+            local SwitchScale = TabScroll:FindFirstChildOfClass("UIScale") or New("UIScale", { Parent = TabScroll })
+            TabScroll.Position = UDim2.fromOffset(0, 8)
+            SwitchScale.Scale = 0.985
+
+            local SwitchInfo = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            Tab._SwitchTween = TweenService:Create(TabScroll, SwitchInfo, { Position = UDim2.fromOffset(0, 0) })
             Tab._SwitchTween:Play()
-            TweenService:Create(SwitchScale, MoveInfo, { Scale = 1 }):Play()
-            TweenService:Create(
-                TabContainer,
-                TweenInfo.new(0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, Delay),
-                { GroupTransparency = 0 }
-            ):Play()
+            TweenService:Create(SwitchScale, SwitchInfo, { Scale = 1 }):Play()
 
             if Library.Searching then
                 Library:UpdateSearch(Library.SearchText)
             end
         end
 
-        function Tab:Hide(Direction)
-            Direction = Direction or 1
-
-            TabSwitchToken += 1
-            local Token = TabSwitchToken
-
+        function Tab:Hide()
             TweenService:Create(TabButton, NavAnim, {
                 BackgroundTransparency = 1,
             }):Play()
@@ -10682,23 +10647,7 @@ function Library:CreateWindow(WindowInfo)
                     ImageTransparency = NavigationConfig.InactiveIconTransparency,
                 }):Play()
             end
-
-            if Tab._SwitchTween then
-                Tab._SwitchTween:Cancel()
-            end
-
-            local OutInfo = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-            Tab._SwitchTween = TweenService:Create(TabScroll, OutInfo, {
-                Position = UDim2.fromOffset(0, -10 * Direction),
-            })
-            Tab._SwitchTween:Play()
-            TweenService:Create(TabContainer, OutInfo, { GroupTransparency = 1 }):Play()
-
-            task.delay(0.16, function()
-                if TabSwitchToken == Token then
-                    TabContainer.Visible = false
-                end
-            end)
+            TabContainer.Visible = false
 
             Library.ActiveTab = nil
         end
@@ -11000,7 +10949,7 @@ function Library:CreateWindow(WindowInfo)
             AnchorPoint = Vector2.new(0.5, 0.5),
             BackgroundColor3 = "BackgroundColor",
             GroupTransparency = 1,
-            Position = UDim2.new(0.5, 0, 0.5, 20),
+            Position = UDim2.new(0.5, 0, 0.5, 26),
             Size = UDim2.fromOffset(300, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
             ZIndex = 9001,
@@ -11023,36 +10972,23 @@ function Library:CreateWindow(WindowInfo)
             Parent = DialogFrame,
         })
         local DialogScale = New("UIScale", {
-            Scale = 0.92,
+            Scale = 0.9,
             Parent = DialogFrame,
         })
-        local DialogInInfo = TweenInfo.new(0.45, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-        TweenService:Create(DialogScale, DialogInInfo, { Scale = 1 }):Play()
-        TweenService:Create(DialogFrame, DialogInInfo, { Position = UDim2.fromScale(0.5, 0.5) }):Play()
+        TweenService:Create(
+            DialogScale,
+            TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+            { Scale = 1 }
+        ):Play()
         TweenService:Create(
             DialogFrame,
-            TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            TweenInfo.new(0.4, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+            { Position = UDim2.fromScale(0.5, 0.5) }
+        ):Play()
+        TweenService:Create(
+            DialogFrame,
+            TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
             { GroupTransparency = 0 }
-        ):Play()
-
-        --// Linha de destaque que abre do centro e some (toque moderno)
-        local DialogAccentBar = New("Frame", {
-            AnchorPoint = Vector2.new(0.5, 0),
-            BackgroundColor3 = "AccentColor",
-            Position = UDim2.fromScale(0.5, 0),
-            Size = UDim2.fromOffset(0, 2),
-            ZIndex = 9010,
-            Parent = DialogFrame,
-        })
-        TweenService:Create(
-            DialogAccentBar,
-            TweenInfo.new(0.5, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-            { Size = UDim2.new(1, 0, 0, 2) }
-        ):Play()
-        TweenService:Create(
-            DialogAccentBar,
-            TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, 0.35),
-            { BackgroundTransparency = 1 }
         ):Play()
         local _InnerPadding = New("UIPadding", {
             PaddingBottom = UDim.new(0, 15),
@@ -11310,30 +11246,26 @@ function Library:CreateWindow(WindowInfo)
                 MainFrameSizeConn = nil
             end
 
-            --// Menus que vivem no ScreenGui (Dropdown, ColorPicker...) fecham junto
+            --// Fecha menus auxiliares (Dropdown, ColorPicker, KeyPicker etc.)
+            --// que são renderizados diretamente no ScreenGui, fora do DialogFrame.
             if CurrentMenu then
                 CurrentMenu:Close()
             end
 
-            local MoveInfo = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+            local CloseDuration = 0.28
+            local CloseInfo = TweenInfo.new(CloseDuration, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+            local OverlayCloseInfo = TweenInfo.new(0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 
-            --// Conteúdo some rápido (nada fica visível depois do painel)
-            TweenService:Create(
-                DialogFrame,
-                TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-                { GroupTransparency = 1 }
-            ):Play()
-            TweenService:Create(DialogFrame, MoveInfo, {
-                Position = UDim2.new(0.5, 0, 0.5, 12),
+            TweenService:Create(DialogScale, CloseInfo, { Scale = 0.95 }):Play()
+            TweenService:Create(DialogFrame, CloseInfo, {
+                GroupTransparency = 1,
+                Position = UDim2.new(0.5, 0, 0.5, 18),
             }):Play()
-            TweenService:Create(DialogScale, MoveInfo, { Scale = 0.96 }):Play()
-            TweenService:Create(
-                DialogOverlay,
-                TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-                { BackgroundTransparency = 1 }
-            ):Play()
+            TweenService:Create(DialogOverlay, OverlayCloseInfo, {
+                BackgroundTransparency = 1,
+            }):Play()
 
-            task.delay(0.28, function()
+            task.delay(CloseDuration + 0.04, function()
                 if DialogOverlay and DialogOverlay.Parent then
                     DialogOverlay:Destroy()
                 end
@@ -12434,7 +12366,7 @@ do
 
         --// Show / Hide, same pattern as the other tabs \\--
         local InfoNavAnim = TweenInfo.new(NavigationConfig.AnimationTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-        local InfoTab = { Index = math.huge }
+        local InfoTab = {}
 
         function InfoTab:Show()
             if Library.ActiveTab then
