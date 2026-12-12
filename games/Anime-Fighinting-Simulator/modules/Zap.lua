@@ -9,8 +9,8 @@ local CONFIG = {
 	DEBUG = false,
 }
 
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
+local ReplicatedStorage = cloneref(game:GetService("ReplicatedStorage"));
+local RunService = cloneref(game:GetService("RunService"));
 
 local folder = ReplicatedStorage:WaitForChild(CONFIG.REMOTE_FOLDER, 30)
 assert(folder, "ZAP folder not found")
