@@ -318,21 +318,27 @@ local function considerTable(t, now)
 	end
 end
 
+local function tableHasCurrent(t)
+	if not Path then return false end
+	local ok, v = pcall(function() return t[Path] end)
+	return ok and v ~= nil
+end
+
 local function pruneMeta()
 	local count = 0
 	local oldest, oldestAt
 	for t, meta in pairs(TrackingMeta) do
 		count += 1
-		if not meta.live and (not oldestAt or meta.changedAt < oldestAt) then
+		if not meta.live and not tableHasCurrent(t) and (not oldestAt or meta.changedAt < oldestAt) then
 			oldest, oldestAt = t, meta.changedAt
 		end
 	end
-	while count > 40 and oldest do
+	while count > 60 and oldest do
 		TrackingMeta[oldest] = nil
 		count -= 1
 		oldest, oldestAt = nil, nil
 		for t, meta in pairs(TrackingMeta) do
-			if not meta.live and (not oldestAt or meta.changedAt < oldestAt) then
+			if not meta.live and not tableHasCurrent(t) and (not oldestAt or meta.changedAt < oldestAt) then
 				oldest, oldestAt = t, meta.changedAt
 			end
 		end
@@ -409,6 +415,49 @@ local function selectTracking()
 		if not ok then TrackingMeta[t] = nil end
 	end
 	return bestPath, bestEntry
+end
+
+local function applyServerProgress()
+	if not Quest or not Path or not Line then return end
+	local merged = {}
+	local any = false
+	for t in pairs(TrackingMeta) do
+		local ok = pcall(function()
+			local entry = t[Path]
+			if type(entry) ~= "table" then return end
+			local objs = entry.Objectives
+			if type(objs) ~= "table" then return end
+			for i = 1, #Quest.Obj do
+				local o = objs[i]
+				if o == nil then o = objs[tostring(i)] end
+				if type(o) == "table" then
+					local p = tonumber(o.Progress)
+					if p then
+						any = true
+						if not merged[i] or p > merged[i] then merged[i] = p end
+					end
+				end
+			end
+		end)
+		if not ok then TrackingMeta[t] = nil end
+	end
+	if not any then return end
+	for i, obj in ipairs(Quest.Obj) do
+		local p = merged[i]
+		if p ~= nil then
+			p = math.min(p, obj.N)
+			local cur = Progress[i] or 0
+			if p > cur then
+				Progress[i] = p
+				remember(Path, i, p)
+				LastProgressAt = os.clock()
+			end
+			ServerProgress[i] = math.max(ServerProgress[i] or 0, p)
+			if obj.T == "Train" and Totals[obj.Stat] then
+				Baseline[i] = Totals[obj.Stat] - (Progress[i] or 0)
+			end
+		end
+	end
 end
 
 local function stopHold()
@@ -496,6 +545,7 @@ local function setQuest(i)
 	pendingRedeem = {}
 	unequip()
 	stopHold()
+	applyServerProgress()
 	State = "active"
 	dbg("quest set", Path, Quest.Name)
 end
@@ -519,28 +569,6 @@ local function adoptPath(path)
 	return true
 end
 
-local function readEntry(entry)
-	local objs = type(entry) == "table" and entry.Objectives or nil
-	if type(objs) ~= "table" or not Quest then return end
-	if next(objs) == nil then return end
-	for i, obj in ipairs(Quest.Obj) do
-		local o = objs[i]
-		if o == nil then o = objs[tostring(i)] end
-		if type(o) == "table" then
-			local p = math.min(tonumber(o.Progress) or 0, obj.N)
-			if ServerProgress[i] ~= p then
-				ServerProgress[i] = p
-				Progress[i] = p
-				remember(Path, i, p)
-				if obj.T == "Train" and Totals[obj.Stat] then
-					Baseline[i] = Totals[obj.Stat] - p
-				end
-				LastProgressAt = os.clock()
-			end
-		end
-	end
-end
-
 local function refreshSelection()
 	if not Line then return false end
 	BestPath, BestEntry = selectTracking()
@@ -548,9 +576,6 @@ local function refreshSelection()
 	if Path ~= BestPath then
 		adoptPath(BestPath)
 		BestPath, BestEntry = selectTracking()
-	end
-	if BestPath == Path then
-		readEntry(BestEntry)
 	end
 	return true
 end
@@ -826,6 +851,10 @@ Zap.autoQuestEvent.setCallback(function(ev)
 				MEM[LineName].Quests[ev.questPath] = nil
 				MEM[LineName].Completed[ev.questPath] = nil
 			end
+			for t in pairs(TrackingMeta) do
+				local ok = pcall(function() return t[ev.questPath] ~= nil end)
+				if ok then TrackingMeta[t] = nil end
+			end
 		end
 	elseif ev.kind == "NextStarted" then
 		local path = ev.nextQuestPath or ev.questPath
@@ -835,6 +864,7 @@ Zap.autoQuestEvent.setCallback(function(ev)
 			end
 			adoptPath(path)
 			refreshSelection()
+			applyServerProgress()
 		end
 	end
 end)
@@ -882,7 +912,10 @@ end
 
 local function discover()
 	poll()
-	if refreshSelection() then return true end
+	if refreshSelection() then
+		applyServerProgress()
+		return true
+	end
 	local oldTimeout = Zap.CONFIG.CALL_TIMEOUT
 	Zap.CONFIG.CALL_TIMEOUT = CONFIG.PROBE_TIMEOUT
 	local prevPath = nil
@@ -1260,9 +1293,7 @@ local function driver()
 		if not Path then
 			if not discover() then continue end
 		end
-		if BestPath == Path and BestEntry then
-			readEntry(BestEntry)
-		end
+		applyServerProgress()
 		local now = os.clock()
 		if not StartOk and now - LastStart >= CONFIG.START_RETRY then
 			LastStart = now
@@ -1322,6 +1353,7 @@ task.spawn(function()
 		if Running and Line then
 			poll()
 			refreshSelection()
+			applyServerProgress()
 			updateLocalProgress()
 		end
 		task.wait(CONFIG.STAT_POLL)
