@@ -159,6 +159,7 @@ local Progress = {}
 local ServerProgress = {}
 local Baseline = {}
 local TrackingMeta = setmetatable({}, { __mode = "k" })
+local QuestTracking = nil
 local BestPath = nil
 local QuestTracking = nil
 local BestEntry = nil
@@ -377,43 +378,79 @@ end
 local function poll()
 	if not Line then return end
 
+	local prefix = Line.Prefix .. "."
 	local selectedTracking = nil
+	local selectedScore = 0
+
+	local function inspect(container)
+		if type(container) ~= "table" then return end
+
+		local score = 0
+
+		for key, entry in pairs(container) do
+			if type(key) == "string"
+				and key:sub(1, #prefix) == prefix
+				and type(entry) == "table" then
+
+				score += 1
+
+				if key == Path then
+					score += 1000
+				end
+			end
+		end
+
+		if score > selectedScore then
+			selectedScore = score
+			selectedTracking = container
+		end
+	end
 
 	eachPlayerData(function(pd)
 		ingestStats(pd)
 
+		inspect(pd)
+		inspect(rawget(pd, "Tracking"))
+
 		local quests = rawget(pd, "Quests")
-		local tracking = type(quests) == "table"
-			and rawget(quests, "Tracking")
 
-		if type(tracking) == "table" then
-			local hasCurrentPath = Path
-				and rawget(tracking, Path) ~= nil
+		if type(quests) == "table" then
+			inspect(quests)
+			inspect(rawget(quests, "Tracking"))
+		end
 
-			if hasCurrentPath or not selectedTracking then
-				selectedTracking = tracking
+		for _, child in pairs(pd) do
+			if type(child) == "table" then
+				inspect(child)
+				inspect(rawget(child, "Tracking"))
+
+				local nestedQuests = rawget(child, "Quests")
+
+				if type(nestedQuests) == "table" then
+					inspect(nestedQuests)
+					inspect(rawget(nestedQuests, "Tracking"))
+				end
 			end
 		end
 	end)
 
-	QuestTracking = selectedTracking
+	if selectedTracking then
+		QuestTracking = selectedTracking
+	end
 
-	if CONFIG.DEBUG and Path then
-		local entry = QuestTracking and QuestTracking[Path]
+	if CONFIG.DEBUG and QuestTracking and Path then
+		local entry = QuestTracking[Path]
 
-		dbg(
-			"Tracking found:",
-			QuestTracking ~= nil,
-			"Quest entry:",
-			entry ~= nil
-		)
+		dbg("Tracking found:", selectedTracking ~= nil)
+		dbg("Current path:", Path)
+		dbg("Entry found:", entry ~= nil)
 
 		if type(entry) == "table" then
-			dbg(
-				"Quest state:",
-				entry.Completed,
-				entry.Redeemed
-			)
+			for i, objective in pairs(entry.Objectives or {}) do
+				if type(objective) == "table" then
+					dbg("Server objective:", i, objective.Progress)
+				end
+			end
 		end
 	end
 end
@@ -468,21 +505,18 @@ local function applyServerProgress()
 	for i, obj in ipairs(Quest.Obj) do
 		local serverObjective = objectives[i]
 
+		if serverObjective == nil then
+			serverObjective = objectives[tostring(i)]
+		end
+
 		if type(serverObjective) == "table" then
 			local progress = readNumber(serverObjective.Progress)
 
 			if progress ~= nil and progress >= 0 then
 				progress = math.min(progress, obj.N)
 
-				local current = Progress[i] or 0
-
-				if progress > current then
+				if progress > (Progress[i] or 0) then
 					Progress[i] = progress
-
-					if obj.T ~= "Train" then
-						remember(Path, i, progress)
-					end
-
 					LastProgressAt = os.clock()
 				end
 
@@ -611,8 +645,27 @@ local function refreshSelection()
 end
 
 local function updateLocalProgress()
-	-- Training progress is read exclusively from Quests.Tracking.
-	-- Player Stats must never be used as quest progress.
+	if not Quest then return end
+
+	for i, obj in ipairs(Quest.Obj) do
+		if obj.T == "Train" then
+			local total = Totals[obj.Stat]
+
+			if total ~= nil then
+				if Baseline[i] == nil then
+					Baseline[i] = total
+				end
+
+				local gained = math.max(0, total - Baseline[i])
+				local estimate = math.min(gained, obj.N)
+
+				if estimate > (Progress[i] or 0) then
+					Progress[i] = estimate
+					LastProgressAt = os.clock()
+				end
+			end
+		end
+	end
 end
 
 local function allDone()
