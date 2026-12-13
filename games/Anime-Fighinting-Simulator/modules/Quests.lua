@@ -524,12 +524,17 @@ local function setQuest(i)
 		if type(v) == "number" then
 			Progress[j] = math.min(v, obj.N)
 		end
-		if obj.T == "Train" then
-			local total = Totals[obj.Stat]
-			if total then
-				Baseline[j] = total - (Progress[j] or 0)
-			end
-		end
+        if obj.T == "Train" then
+            local total = Totals[obj.Stat]
+            if total then
+                local current = math.min(total, obj.N)
+                Progress[j] = math.max(
+                    Progress[j] or 0,
+                    current
+                )
+                Baseline[j] = total - Progress[j]
+            end
+        end
 	end
 	SummonTried = false
 	LockedModel = nil
