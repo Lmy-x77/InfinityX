@@ -160,6 +160,7 @@ local ServerProgress = {}
 local Baseline = {}
 local TrackingMeta = setmetatable({}, { __mode = "k" })
 local BestPath = nil
+local QuestTracking = nil
 local BestEntry = nil
 local State = "idle"
 local Message = nil
@@ -375,214 +376,117 @@ end
 
 local function poll()
 	if not Line then return end
-	if type(getgc) ~= "function" then return end
-	local ok, objects = pcall(getgc, true)
-	if not ok or type(objects) ~= "table" then return end
-	local now = os.clock()
-	local prefix = Line.Prefix .. "."
-	for _, obj in ipairs(objects) do
-		if type(obj) == "table" then
-			local tr = rawget(obj, "Tracking")
-			if type(tr) == "table" then considerTable(tr, now) end
-			local data = rawget(obj, "data")
-			if type(data) ~= "table" then data = rawget(obj, "Data") end
-			if type(data) == "table" then
-				local pd = rawget(data, DATA_KEY)
-				if type(pd) == "table" then
-					pcall(ingestStats, pd)
-					considerTable(pd, now)
-					local tr2 = rawget(pd, "Tracking")
-					if type(tr2) == "table" then considerTable(tr2, now) end
-					for _, v in pairs(pd) do
-						if type(v) == "table" then
-							local tr3 = rawget(v, "Tracking")
-							if type(tr3) == "table" then considerTable(tr3, now) end
-						end
-					end
-				end
+
+	local selectedTracking = nil
+
+	eachPlayerData(function(pd)
+		ingestStats(pd)
+
+		local quests = rawget(pd, "Quests")
+		local tracking = type(quests) == "table"
+			and rawget(quests, "Tracking")
+
+		if type(tracking) == "table" then
+			local hasCurrentPath = Path
+				and rawget(tracking, Path) ~= nil
+
+			if hasCurrentPath or not selectedTracking then
+				selectedTracking = tracking
 			end
-			local n = 0
-			local hit = false
-			for k, v in pairs(obj) do
-				n += 1
-				if n > 12 then break end
-				if type(k) == "string" and k:sub(1, #prefix) == prefix and type(v) == "table" then
-					hit = true
-					break
-				end
-			end
-			if hit then considerTable(obj, now) end
+		end
+	end)
+
+	QuestTracking = selectedTracking
+
+	if CONFIG.DEBUG and Path then
+		local entry = QuestTracking and QuestTracking[Path]
+
+		dbg(
+			"Tracking found:",
+			QuestTracking ~= nil,
+			"Quest entry:",
+			entry ~= nil
+		)
+
+		if type(entry) == "table" then
+			dbg(
+				"Quest state:",
+				entry.Completed,
+				entry.Redeemed
+			)
 		end
 	end
-	pruneMeta()
 end
 
 local function selectTracking()
-	if not Line then return nil end
-	local prefix = Line.Prefix .. "."
-	local bestPath, bestEntry, bestIdx, bestLive, bestAt
-	for t, meta in pairs(TrackingMeta) do
-		local ok = pcall(function()
-			for k, v in pairs(t) do
-				if type(k) == "string" and k:sub(1, #prefix) == prefix and type(v) == "table" and not Line.Completed[k] then
-					local i = indexOfSuffix(k:sub(#prefix + 1))
-					if i then
-						local live = meta.live and 1 or 0
-						local at = meta.changedAt or 0
-						if not bestIdx or i > bestIdx or (i == bestIdx and (live > bestLive or (live == bestLive and at > bestAt))) then
-							bestPath, bestEntry, bestIdx, bestLive, bestAt = k, v, i, live, at
-						end
-					end
-				end
-			end
-		end)
-		if not ok then TrackingMeta[t] = nil end
-	end
-	return bestPath, bestEntry
-end
-
-local function serverObjectiveStat(objective)
-	if type(objective) ~= "table" then
+	if not Line or type(QuestTracking) ~= "table" then
 		return nil
 	end
 
-	local fields = {
-		"Stat",
-		"stat",
-		"StatType",
-		"statType",
-		"StatName",
-		"statName",
-		"Name",
-		"name",
-		"Type",
-		"type",
-		"ObjectiveName",
-		"objectiveName",
-	}
+	local prefix = Line.Prefix .. "."
+	local bestPath, bestEntry, bestIdx
 
-	local stats = {
-		"Durability",
-		"Chakra",
-		"Strength",
-		"Sword",
-		"Agility",
-		"Speed",
-	}
+	for path, entry in pairs(QuestTracking) do
+		if type(path) == "string"
+			and path:sub(1, #prefix) == prefix
+			and type(entry) == "table" then
 
-	for _, field in ipairs(fields) do
-		local value = objective[field]
+			local index = indexOfSuffix(path:sub(#prefix + 1))
+			local completed = entry.Completed == true
+				and entry.Redeemed == true
 
-		if type(value) == "string" then
-			local normalized = value:lower():gsub("[%s_%-]", "")
-
-			for _, stat in ipairs(stats) do
-				local expected = stat:lower()
-
-				if normalized == expected
-					or normalized:find(expected, 1, true) then
-					return stat
+			if index and not completed then
+				if not bestIdx or index > bestIdx then
+					bestPath = path
+					bestEntry = entry
+					bestIdx = index
 				end
 			end
 		end
 	end
 
-	return nil
-end
-
-local function findServerObjective(objectives, index, questObjective)
-	if questObjective.T == "Train" then
-		local hasStatInformation = false
-
-		for _, candidate in pairs(objectives) do
-			local stat = serverObjectiveStat(candidate)
-
-			if stat then
-				hasStatInformation = true
-
-				if stat == questObjective.Stat then
-					return candidate
-				end
-			end
-		end
-
-        if hasStatInformation then
-			return nil
-		end
-	end
-
-	return objectives[index] or objectives[tostring(index)]
+	return bestPath, bestEntry
 end
 
 local function applyServerProgress()
-	if not Quest or not Path or not Line then return end
-
-	local merged = {}
-	local any = false
-
-	for tracking in pairs(TrackingMeta) do
-		local ok = pcall(function()
-			local entry = tracking[Path]
-
-			if type(entry) ~= "table" then
-				return
-			end
-
-			local objectives = entry.Objectives
-
-			if type(objectives) ~= "table" then
-				return
-			end
-
-			for i, questObjective in ipairs(Quest.Obj) do
-				local objective = findServerObjective(
-					objectives,
-					i,
-					questObjective
-				)
-
-				if type(objective) == "table" then
-					local progress = readNumber(objective.Progress)
-
-					if progress and progress >= 0 then
-						any = true
-
-						if not merged[i] or progress > merged[i] then
-							merged[i] = progress
-						end
-					end
-				end
-			end
-		end)
-
-		if not ok then
-			TrackingMeta[tracking] = nil
-		end
+	if not Quest or not Path or type(QuestTracking) ~= "table" then
+		return
 	end
 
-	if not any then return end
+	local entry = QuestTracking[Path]
+
+	if type(entry) ~= "table" then
+		return
+	end
+
+	local objectives = entry.Objectives
+
+	if type(objectives) ~= "table" then
+		return
+	end
 
 	for i, obj in ipairs(Quest.Obj) do
-		local progress = merged[i]
+		local serverObjective = objectives[i]
 
-		if progress ~= nil then
-			progress = math.min(progress, obj.N)
+		if type(serverObjective) == "table" then
+			local progress = readNumber(serverObjective.Progress)
 
-			local current = Progress[i] or 0
+			if progress ~= nil and progress >= 0 then
+				progress = math.min(progress, obj.N)
 
-			if progress > current then
-				Progress[i] = progress
-				remember(Path, i, progress)
-				LastProgressAt = os.clock()
-			end
+				local current = Progress[i] or 0
 
-			ServerProgress[i] = math.max(
-				ServerProgress[i] or 0,
-				progress
-			)
+				if progress > current then
+					Progress[i] = progress
 
-			if obj.T == "Train" and Totals[obj.Stat] ~= nil then
-				Baseline[i] = Totals[obj.Stat] - (Progress[i] or 0)
+					if obj.T ~= "Train" then
+						remember(Path, i, progress)
+					end
+
+					LastProgressAt = os.clock()
+				end
+
+				ServerProgress[i] = progress
 			end
 		end
 	end
@@ -649,13 +553,9 @@ local function setQuest(i)
 
     local saved = LineName and MEM[LineName] and MEM[LineName].Quests[Path]
     for j, obj in ipairs(Quest.Obj) do
-        if obj.T == "Train" then
-            local total = Totals[obj.Stat]
-            if total ~= nil then
-                Baseline[j] = total
-            end
-        else
+        if obj.T ~= "Train" then
             local value = saved and saved[j]
+
             if type(value) == "number" then
                 Progress[j] = math.min(value, obj.N)
             end
@@ -711,21 +611,8 @@ local function refreshSelection()
 end
 
 local function updateLocalProgress()
-	if not Quest then return end
-	for i, obj in ipairs(Quest.Obj) do
-		if obj.T == "Train" then
-			local total = Totals[obj.Stat]
-			if total then
-				if Baseline[i] == nil then Baseline[i] = total end
-				local est = math.min(total - Baseline[i], obj.N)
-				if est > (Progress[i] or 0) then
-					Progress[i] = est
-					remember(Path, i, est)
-					LastProgressAt = os.clock()
-				end
-			end
-		end
-	end
+	-- Training progress is read exclusively from Quests.Tracking.
+	-- Player Stats must never be used as quest progress.
 end
 
 local function allDone()
@@ -1001,11 +888,15 @@ end)
 
 local function tryRedeem()
 	if not Path then return false end
+
 	State = "redeeming"
+
 	local results = table.pack(pcall(Zap.redeemQuest.call, Path))
 	local success = results[1] == true and results[2] == true
 	local msg = results[1] == true and results[3] or results[2]
+
 	dbg("redeem", Path, success, msg)
+
 	if success then
 		pendingRedeem[Path] = nil
 		finishCurrent()
@@ -1013,29 +904,20 @@ local function tryRedeem()
 		poll()
 		return true
 	end
+
 	local m = tostring(msg or ""):lower()
-	if msg then Message = msg end
+
+	if msg then
+		Message = msg
+	end
+
 	if m:find("already") and m:find("redeem") then
 		finishCurrent()
 		task.wait(0.25)
 		poll()
 		return true
 	end
-	if Quest then
-		for i = #Quest.Obj, 1, -1 do
-			local obj = Quest.Obj[i]
-			if (Progress[i] or 0) >= obj.N then
-				if obj.T == "Train" and Totals[obj.Stat] then
-					Progress[i] = obj.N - 1
-					Baseline[i] = Totals[obj.Stat] - (obj.N - 1)
-				else
-					Progress[i] = obj.N - 1
-				end
-				remember(Path, i, Progress[i])
-				break
-			end
-		end
-	end
+
 	State = "active"
 	return false
 end
@@ -1544,6 +1426,7 @@ function M.Start(name)
 	KeybindCache.At = 0
 	State = "starting"
 	StartOk = false
+    QuestTracking = nil
 	poll()
 	Thread = task.spawn(driver)
 end
@@ -1568,6 +1451,7 @@ function M.Stop()
 	Line = nil
 	LineName = nil
 	BestPath = nil
+    QuestTracking = nil
 	BestEntry = nil
 end
 
