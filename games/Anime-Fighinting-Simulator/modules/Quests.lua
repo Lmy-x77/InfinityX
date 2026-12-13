@@ -19,7 +19,7 @@ local CONFIG = {
 		Saiyan = { "Sayadin" },
 	},
 	SPECIAL_KINDS = { "Stand", "Nen", "Fruit", "Kagune", "Authority", "CursedTechnique", "Reiatsu", "Haki", "Quirk", "Grimoire", "BreathingStyle" },
-	DEBUG = false,
+	DEBUG = true,
 }
 
 local Combat = {
@@ -79,6 +79,29 @@ local ConvertFn = type(Convert) == "function" and Convert or function(Value)
 		Number *= Suffixes[Suffix]
 	end
 	return Number
+end
+
+local function readNumber(value)
+	if type(value) == "number" then
+		return value
+	end
+
+	if type(value) ~= "string" then
+		return nil
+	end
+
+	local clean = value:gsub(",", ""):match("^%s*(.-)%s*$")
+	local number = tonumber(clean)
+
+	if number then
+		return number
+	end
+
+	if clean:match("^%d+%.?%d*%a+$") then
+		return ConvertFn(clean)
+	end
+
+	return nil
 end
 
 local ALIASES = {}
@@ -230,16 +253,17 @@ end
 local function ingestStats(pd)
 	local stats = pd.Stats
 	if type(stats) ~= "table" then return end
+
 	for name, info in pairs(stats) do
-		local v
-		if type(info) == "table" then
-			v = tonumber(info.Stat)
-		else
-			v = tonumber(info)
-		end
-		if v and v >= 0 then
+		local raw = type(info) == "table" and info.Stat or info
+		local value = readNumber(raw)
+
+		if value and value >= 0 then
 			local old = Totals[name]
-			if not old or v > old then Totals[name] = v end
+
+			if not old or value > old then
+				Totals[name] = value
+			end
 		end
 	end
 end
@@ -417,43 +441,147 @@ local function selectTracking()
 	return bestPath, bestEntry
 end
 
+local function serverObjectiveStat(objective)
+	if type(objective) ~= "table" then
+		return nil
+	end
+
+	local fields = {
+		"Stat",
+		"stat",
+		"StatType",
+		"statType",
+		"StatName",
+		"statName",
+		"Name",
+		"name",
+		"Type",
+		"type",
+		"ObjectiveName",
+		"objectiveName",
+	}
+
+	local stats = {
+		"Durability",
+		"Chakra",
+		"Strength",
+		"Sword",
+		"Agility",
+		"Speed",
+	}
+
+	for _, field in ipairs(fields) do
+		local value = objective[field]
+
+		if type(value) == "string" then
+			local normalized = value:lower():gsub("[%s_%-]", "")
+
+			for _, stat in ipairs(stats) do
+				local expected = stat:lower()
+
+				if normalized == expected
+					or normalized:find(expected, 1, true) then
+					return stat
+				end
+			end
+		end
+	end
+
+	return nil
+end
+
+local function findServerObjective(objectives, index, questObjective)
+	if questObjective.T == "Train" then
+		local hasStatInformation = false
+
+		for _, candidate in pairs(objectives) do
+			local stat = serverObjectiveStat(candidate)
+
+			if stat then
+				hasStatInformation = true
+
+				if stat == questObjective.Stat then
+					return candidate
+				end
+			end
+		end
+
+        if hasStatInformation then
+			return nil
+		end
+	end
+
+	return objectives[index] or objectives[tostring(index)]
+end
+
 local function applyServerProgress()
 	if not Quest or not Path or not Line then return end
+
 	local merged = {}
 	local any = false
-	for t in pairs(TrackingMeta) do
+
+	for tracking in pairs(TrackingMeta) do
 		local ok = pcall(function()
-			local entry = t[Path]
-			if type(entry) ~= "table" then return end
-			local objs = entry.Objectives
-			if type(objs) ~= "table" then return end
-			for i = 1, #Quest.Obj do
-				local o = objs[i]
-				if o == nil then o = objs[tostring(i)] end
-				if type(o) == "table" then
-					local p = tonumber(o.Progress)
-					if p then
+			local entry = tracking[Path]
+
+			if type(entry) ~= "table" then
+				return
+			end
+
+			local objectives = entry.Objectives
+
+			if type(objectives) ~= "table" then
+				return
+			end
+
+			for i, questObjective in ipairs(Quest.Obj) do
+				local objective = findServerObjective(
+					objectives,
+					i,
+					questObjective
+				)
+
+				if type(objective) == "table" then
+					local progress = readNumber(objective.Progress)
+
+					if progress and progress >= 0 then
 						any = true
-						if not merged[i] or p > merged[i] then merged[i] = p end
+
+						if not merged[i] or progress > merged[i] then
+							merged[i] = progress
+						end
 					end
 				end
 			end
 		end)
-		if not ok then TrackingMeta[t] = nil end
+
+		if not ok then
+			TrackingMeta[tracking] = nil
+		end
 	end
+
 	if not any then return end
+
 	for i, obj in ipairs(Quest.Obj) do
-		local p = merged[i]
-		if p ~= nil then
-			p = math.min(p, obj.N)
-			local cur = Progress[i] or 0
-			if p > cur then
-				Progress[i] = p
-				remember(Path, i, p)
+		local progress = merged[i]
+
+		if progress ~= nil then
+			progress = math.min(progress, obj.N)
+
+			local current = Progress[i] or 0
+
+			if progress > current then
+				Progress[i] = progress
+				remember(Path, i, progress)
 				LastProgressAt = os.clock()
 			end
-			ServerProgress[i] = math.max(ServerProgress[i] or 0, p)
-			if obj.T == "Train" and Totals[obj.Stat] then
+
+			ServerProgress[i] = math.max(
+				ServerProgress[i] or 0,
+				progress
+			)
+
+			if obj.T == "Train" and Totals[obj.Stat] ~= nil then
 				Baseline[i] = Totals[obj.Stat] - (Progress[i] or 0)
 			end
 		end
@@ -518,24 +646,21 @@ local function setQuest(i)
 	Progress = {}
 	ServerProgress = {}
 	Baseline = {}
-	local saved = LineName and MEM[LineName] and MEM[LineName].Quests[Path]
-	for j, obj in ipairs(Quest.Obj) do
-		local v = saved and saved[j]
-		if type(v) == "number" then
-			Progress[j] = math.min(v, obj.N)
-		end
+
+    local saved = LineName and MEM[LineName] and MEM[LineName].Quests[Path]
+    for j, obj in ipairs(Quest.Obj) do
         if obj.T == "Train" then
             local total = Totals[obj.Stat]
-            if total then
-                local current = math.min(total, obj.N)
-                Progress[j] = math.max(
-                    Progress[j] or 0,
-                    current
-                )
-                Baseline[j] = total - Progress[j]
+            if total ~= nil then
+                Baseline[j] = total
+            end
+        else
+            local value = saved and saved[j]
+            if type(value) == "number" then
+                Progress[j] = math.min(value, obj.N)
             end
         end
-	end
+    end
 	SummonTried = false
 	LockedModel = nil
 	LockedId = nil
