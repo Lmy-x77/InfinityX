@@ -18,7 +18,7 @@ local CONFIG = {
 	MOB_ALIASES = {
 		Saiyan = { "Sayadin" },
 	},
-	SPECIAL_KINDS = { "Stand", "Nen", "Fruit" },
+	SPECIAL_KINDS = { "Stand", "Nen", "Fruit", "Kagune", "Authority", "CursedTechnique", "Reiatsu", "Haki", "Quirk", "Grimoire", "BreathingStyle" },
 	DEBUG = false,
 }
 
@@ -30,6 +30,9 @@ local Combat = {
 	Skills = {},
 	SkillInterval = 1.5,
 	SkillHold = 0.1,
+	UsePowers = false,
+	PowerKeys = {},
+	PowerInterval = 2,
 	TeleportMode = "Instant",
 	TweenSpeed = 80,
 	Position = "Behind",
@@ -53,6 +56,12 @@ if genv.__InfinityQuestCleanup then
 end
 genv.__InfinityQuestGen = (genv.__InfinityQuestGen or 0) + 1
 local Gen = genv.__InfinityQuestGen
+
+local MEM = genv.__InfinityQuestMemory
+if type(MEM) ~= "table" then
+	MEM = {}
+	genv.__InfinityQuestMemory = MEM
+end
 
 local Zap = genv.ZapBypass
 if not Zap then
@@ -145,6 +154,10 @@ local LastSkill = 0
 local SkillIndex = 0
 local LastSpecialKey = nil
 local LastSpecialAt = 0
+local PowerIndex = 0
+local LastPower = 0
+local PowerCooldowns = {}
+local KeybindCache = { At = 0, Map = {} }
 local LockedModel = nil
 local LockedId = nil
 local LockedMob = nil
@@ -164,6 +177,37 @@ end
 
 local function dbg(...)
 	if CONFIG.DEBUG then print("[Quest]", ...) end
+end
+
+local function memFor(name)
+	local m = MEM[name]
+	if not m then
+		m = { Completed = {}, Quests = {} }
+		MEM[name] = m
+	end
+	return m
+end
+
+local function memQuest(name, path)
+	local m = memFor(name)
+	local q = m.Quests[path]
+	if not q then
+		q = {}
+		m.Quests[path] = q
+	end
+	return q
+end
+
+local function remember(path, i, v)
+	if LineName and path then
+		memQuest(LineName, path)[i] = v
+	end
+end
+
+local function markCompleted(path)
+	if not path then return end
+	if Line then Line.Completed[path] = true end
+	if LineName then memFor(LineName).Completed[path] = true end
 end
 
 local function eachPlayerData(fn)
@@ -425,9 +469,17 @@ local function setQuest(i)
 	Progress = {}
 	ServerProgress = {}
 	Baseline = {}
+	local saved = LineName and MEM[LineName] and MEM[LineName].Quests[Path]
 	for j, obj in ipairs(Quest.Obj) do
+		local v = saved and saved[j]
+		if type(v) == "number" then
+			Progress[j] = math.min(v, obj.N)
+		end
 		if obj.T == "Train" then
-			Baseline[j] = Totals[obj.Stat]
+			local total = Totals[obj.Stat]
+			if total then
+				Baseline[j] = total - (Progress[j] or 0)
+			end
 		end
 	end
 	SummonTried = false
@@ -450,7 +502,7 @@ end
 
 local function markUpTo(idx)
 	for i = 1, idx - 1 do
-		Line.Completed[Line.Prefix .. "." .. Line.Order[i]] = true
+		markCompleted(Line.Prefix .. "." .. Line.Order[i])
 	end
 end
 
@@ -479,6 +531,7 @@ local function readEntry(entry)
 			if ServerProgress[i] ~= p then
 				ServerProgress[i] = p
 				Progress[i] = p
+				remember(Path, i, p)
 				if obj.T == "Train" and Totals[obj.Stat] then
 					Baseline[i] = Totals[obj.Stat] - p
 				end
@@ -512,6 +565,7 @@ local function updateLocalProgress()
 				local est = math.min(total - Baseline[i], obj.N)
 				if est > (Progress[i] or 0) then
 					Progress[i] = est
+					remember(Path, i, est)
 					LastProgressAt = os.clock()
 				end
 			end
@@ -578,6 +632,7 @@ local function addProgress(i, amount)
 	local before = Progress[i] or 0
 	if before >= obj.N then return end
 	Progress[i] = math.min(before + amount, obj.N)
+	remember(Path, i, Progress[i])
 	LastProgressAt = os.clock()
 end
 
@@ -681,6 +736,12 @@ Zap.replicateEntityHealths.setCallback(function(ids, vals)
 	end
 end)
 
+Zap.syncPowerCooldown.setCallback(function(info)
+	if type(info) == "table" and info.powerId then
+		PowerCooldowns[info.powerId] = os.clock() + (tonumber(info.remaining) or 0)
+	end
+end)
+
 task.spawn(function()
 	local folder = Workspace:WaitForChild("ClientEntities", 30)
 	if not folder then return end
@@ -708,7 +769,7 @@ Zap.notifyQuestCompleted.setCallback(function(path)
 end)
 
 local function finishCurrent()
-	if Path then Line.Completed[Path] = true end
+	markCompleted(Path)
 	pendingRedeem = {}
 	LockedModel = nil
 	LockedId = nil
@@ -752,7 +813,7 @@ Zap.autoQuestEvent.setCallback(function(ev)
 		pendingRedeem[ev.questPath] = true
 	elseif ev.kind == "LineComplete" then
 		if alive() and ev.questPath and ev.questPath:sub(1, #prefix) == prefix then
-			if Path then Line.Completed[Path] = true end
+			markCompleted(Path)
 			State = "done"
 		end
 	elseif ev.kind == "Restarted" then
@@ -761,12 +822,16 @@ Zap.autoQuestEvent.setCallback(function(ev)
 		Baseline = {}
 		if ev.questPath then
 			Line.Completed[ev.questPath] = nil
+			if LineName and MEM[LineName] then
+				MEM[LineName].Quests[ev.questPath] = nil
+				MEM[LineName].Completed[ev.questPath] = nil
+			end
 		end
 	elseif ev.kind == "NextStarted" then
 		local path = ev.nextQuestPath or ev.questPath
 		if type(path) == "string" and path:sub(1, #prefix) == prefix then
 			if ev.questPath and ev.questPath:sub(1, #prefix) == prefix then
-				Line.Completed[ev.questPath] = true
+				markCompleted(ev.questPath)
 			end
 			adoptPath(path)
 			refreshSelection()
@@ -806,6 +871,7 @@ local function tryRedeem()
 				else
 					Progress[i] = obj.N - 1
 				end
+				remember(Path, i, Progress[i])
 				break
 			end
 		end
@@ -830,7 +896,7 @@ local function discover()
 		local m = tostring(msg or ""):lower()
 		dbg("probe", path, ok, msg)
 		if m:find("redeem") or m:find("completed") or m:find("finished") then
-			Line.Completed[path] = true
+			markCompleted(path)
 		elseif m:find("requirement") or m:find("locked") or m:find("previous") then
 			Zap.CONFIG.CALL_TIMEOUT = oldTimeout
 			if prevPath then
@@ -1011,6 +1077,80 @@ local function ensureSpecial()
 	dbg("special selected", kind, slot)
 end
 
+local KEY_FIELDS = { "Key", "Keybind", "Bind", "Hotkey", "KeybindKey", "BoundKey" }
+
+local function keyName(v)
+	if typeof(v) == "EnumItem" then return v.Name end
+	if type(v) == "string" then return v end
+	return nil
+end
+
+local function refreshKeybinds()
+	local now = os.clock()
+	if now - KeybindCache.At < 5 then return KeybindCache.Map end
+	local map = {}
+	eachPlayerData(function(pd)
+		local function consider(container)
+			if type(container) ~= "table" then return end
+			for id, entry in pairs(container) do
+				if type(id) == "string" then
+					if type(entry) == "table" then
+						for _, f in ipairs(KEY_FIELDS) do
+							local k = keyName(entry[f])
+							if k then map[k:upper()] = id end
+						end
+					elseif type(entry) == "string" then
+						map[entry:upper()] = id
+					end
+				elseif type(id) == "string" and #id == 1 and type(entry) == "string" then
+					map[id:upper()] = entry
+				end
+			end
+		end
+		consider(pd.Powers)
+		consider(pd.PowerKeybinds)
+		consider(pd.Keybinds)
+		for k, v in pairs(pd) do
+			if type(k) == "string" and (k:lower():find("power") or k:lower():find("keybind")) then
+				consider(v)
+			end
+		end
+	end)
+	KeybindCache.At = now
+	KeybindCache.Map = map
+	if CONFIG.DEBUG then
+		for k, id in pairs(map) do dbg("keybind", k, id) end
+	end
+	return map
+end
+
+local function drivePowers()
+	if not Combat.UsePowers or #Combat.PowerKeys == 0 then return end
+	local now = os.clock()
+	if now - LastPower < Combat.PowerInterval then return end
+	local map = refreshKeybinds()
+	for _ = 1, #Combat.PowerKeys do
+		PowerIndex = (PowerIndex % #Combat.PowerKeys) + 1
+		local key = Combat.PowerKeys[PowerIndex]
+		local id = map[tostring(key):upper()]
+		if id and (PowerCooldowns[id] or 0) <= now then
+			LastPower = now
+			pcall(function()
+				Zap.createServerPower.fire(id)
+				Zap.sendEvents()
+			end)
+			task.delay(Combat.SkillHold, function()
+				pcall(function()
+					Zap.setServerPowerReleased.fire(id)
+					Zap.sendEvents()
+				end)
+			end)
+			dbg("power cast", key, id)
+			return
+		end
+	end
+end
+
 local function driveMob(obj)
 	if LockedModel and not LockedModel.Parent then
 		lockedDeath()
@@ -1076,6 +1216,7 @@ local function driveMob(obj)
 			end)
 		end)
 	end
+	drivePowers()
 	task.wait(CONFIG.TICK)
 end
 
@@ -1197,6 +1338,10 @@ function M.RegisterLine(name, data)
 	assert(type(name) == "string" and type(data) == "table", "invalid line")
 	assert(type(data.Prefix) == "string" and type(data.Order) == "table" and type(data.Quests) == "table", "invalid line data")
 	data.Completed = data.Completed or {}
+	local m = MEM[name]
+	if m and m.Completed then
+		for p in pairs(m.Completed) do data.Completed[p] = true end
+	end
 	M.Lines[name] = data
 end
 
@@ -1232,6 +1377,9 @@ function M.Start(name)
 	SpawnerCache = {}
 	DeadSeen = {}
 	LastSpecialKey = nil
+	PowerIndex = 0
+	LastPower = 0
+	KeybindCache.At = 0
 	State = "starting"
 	StartOk = false
 	poll()
