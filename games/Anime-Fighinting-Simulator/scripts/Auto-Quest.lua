@@ -456,7 +456,6 @@ local function applyServerProgress()
 	local objs = entry.Objectives
 	if type(objs) ~= "table" then return end
 	local now = os.clock()
-	local trusted = meta.replica or meta.live
 	for i, obj in ipairs(Quest.Obj) do
 		local o = objs[i]
 		if o == nil then o = objs[tostring(i)] end
@@ -465,19 +464,15 @@ local function applyServerProgress()
 			local p = tonumber(o.Progress)
 			if p then
 				p = math.min(p, obj.N)
-				if p ~= Progress[i] then
-					Progress[i] = p
-					remember(Path, i, p)
-					LastProgressAt = now
-				end
-				if p >= obj.N then
-					Done[i] = true
-				end
+				Progress[i] = p
+				remember(Path, i, p)
+				Done[i] = p >= obj.N
 				if obj.T == "Train" and Totals[obj.Stat] then
 					Baseline[i] = Totals[obj.Stat] - p
 				end
+				LastProgressAt = now
 			end
-		elseif trusted and not SeenPresent[i] and not Done[i] then
+		elseif meta.replica and not SeenPresent[i] and not Done[i] then
 			setDone(i, obj.N)
 			if obj.T == "Train" and Totals[obj.Stat] then
 				Baseline[i] = Totals[obj.Stat] - obj.N
