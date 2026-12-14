@@ -945,37 +945,28 @@ local function discover()
 	if refreshSelection() then return true end
 	local oldTimeout = Zap.CONFIG.CALL_TIMEOUT
 	Zap.CONFIG.CALL_TIMEOUT = CONFIG.PROBE_TIMEOUT
-	local firstOpen = nil
 	for i, suffix in ipairs(Line.Order) do
 		if not alive() then break end
 		local path = Line.Prefix .. "." .. suffix
 		if Line.Completed[path] then continue end
-		if not firstOpen then firstOpen = path end
-		local results = table.pack(pcall(Zap.followQuest.call, path))
+		local results = table.pack(pcall(Zap.startQuest.call, path))
 		local ok = results[1] == true and results[2] == true
-		dbg("follow-probe", path, ok)
-		if ok then
+		local msg = results[1] == true and results[3] or results[2]
+		local m = tostring(msg or ""):lower()
+		dbg("probe", path, ok, msg)
+		if m:find("redeem") or m:find("completed") or m:find("finished") then
+			markCompleted(path)
+		else
 			Zap.CONFIG.CALL_TIMEOUT = oldTimeout
 			adoptPath(path)
-			StartOk = true
+			StartOk = ok == true or m:find("active") ~= nil or m:find("progress") ~= nil or m:find("started") ~= nil
+			if msg then Message = msg end
 			poll()
 			refreshSelection()
 			return true
 		end
 	end
 	Zap.CONFIG.CALL_TIMEOUT = oldTimeout
-	if firstOpen then
-		local results = table.pack(pcall(Zap.startQuest.call, firstOpen))
-		local ok = results[1] == true and results[2] == true
-		local msg = results[1] == true and results[3] or results[2]
-		dbg("start", firstOpen, ok, msg)
-		adoptPath(firstOpen)
-		StartOk = ok == true
-		if msg then Message = msg end
-		poll()
-		refreshSelection()
-		return true
-	end
 	State = "done"
 	Message = "line complete"
 	return false
