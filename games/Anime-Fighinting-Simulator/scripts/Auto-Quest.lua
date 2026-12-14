@@ -136,6 +136,7 @@ local CurIdx = 0
 local Progress = {}
 local ServerProgress = {}
 local Baseline = {}
+local SeenObjectives = {}
 local TrackingMeta = setmetatable({}, { __mode = "k" })
 local BestPath = nil
 local BestEntry = nil
@@ -447,6 +448,11 @@ local function applyServerProgress()
 	if not ok or type(entry) ~= "table" then return end
 	local objs = entry.Objectives
 	if type(objs) ~= "table" then return end
+	if next(objs) == nil then
+		if not SeenObjectives[Path] then return end
+	else
+		SeenObjectives[Path] = true
+	end
 	local now = os.clock()
 	local stable = (now - (meta.keyStableSince or meta.changedAt or now)) >= CONFIG.SETTLE_TIME
 	local trusted = meta.replica or (meta.live and stable)
@@ -457,8 +463,6 @@ local function applyServerProgress()
 			local p = tonumber(o.Progress)
 			if p then
 				p = math.min(p, obj.N)
-				local floor = ServerProgress[i] or 0
-				if p < floor then p = floor end
 				ServerProgress[i] = p
 				if p ~= Progress[i] then
 					Progress[i] = p
@@ -547,7 +551,6 @@ local function setQuest(i)
 		local v = saved and saved[j]
 		if type(v) == "number" then
 			Progress[j] = math.min(v, obj.N)
-			ServerProgress[j] = Progress[j]
 		end
 		if obj.T == "Train" then
 			local total = Totals[obj.Stat]
@@ -873,6 +876,7 @@ Zap.autoQuestEvent.setCallback(function(ev)
 		Baseline = {}
 		if ev.questPath then
 			Line.Completed[ev.questPath] = nil
+			SeenObjectives[ev.questPath] = nil
 			if LineName and MEM[LineName] then
 				MEM[LineName].Quests[ev.questPath] = nil
 				MEM[LineName].Completed[ev.questPath] = nil
@@ -929,6 +933,7 @@ local function tryRedeem()
 				else
 					Progress[i] = obj.N - 1
 				end
+				ServerProgress[i] = Progress[i]
 				remember(Path, i, Progress[i])
 				break
 			end
@@ -1424,6 +1429,7 @@ function M.Start(name)
 	Progress = {}
 	ServerProgress = {}
 	Baseline = {}
+	SeenObjectives = {}
 	TrackingMeta = setmetatable({}, { __mode = "k" })
 	BestPath = nil
 	BestEntry = nil
