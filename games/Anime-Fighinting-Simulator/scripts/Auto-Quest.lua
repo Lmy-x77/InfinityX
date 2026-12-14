@@ -172,18 +172,68 @@ local function indexOfSuffix(suffix)
 end
 local function suffixOf(path) return path:sub(#Line.Prefix + 2) end
 
+local function allTracking()
+	local list = {}
+	if type(getgc) ~= "function" then return list end
+	local ok, objs = pcall(getgc, true)
+	if not ok or type(objs) ~= "table" then return list end
+	for _, o in ipairs(objs) do
+		if type(o) == "table" then
+			local tr = rawget(o, "Tracking")
+			if type(tr) == "table" then list[#list + 1] = tr end
+			local ok2, d = pcall(function() return o.data end)
+			if ok2 and type(d) == "table" then
+				local ok3, pd = pcall(function() return d[DATA_KEY] end)
+				if ok3 and type(pd) == "table" then
+					local tr2 = rawget(pd, "Tracking")
+					if type(tr2) == "table" then list[#list + 1] = tr2 end
+				end
+			end
+		end
+	end
+	return list
+end
+local function trackingFor(path)
+	for _, tr in ipairs(allTracking()) do
+		if type(tr[path]) == "table" then return tr end
+	end
+	return nil
+end
+local function ensurePinned()
+	if not Path then return end
+	if trackingFor(Path) then return end
+	local followed = {}
+	for _, tr in ipairs(allTracking()) do
+		for k in pairs(tr) do
+			if type(k) == "string" then followed[k] = true end
+		end
+	end
+	for k in pairs(followed) do pcall(Zap.unfollowQuest.call, k) end
+	pcall(Zap.followQuest.call, Path)
+end
+
 Zap.statGained.setCallback(function() refreshTotals() end)
 Zap.championStatGained.setCallback(function() refreshTotals() end)
 
 local function refreshProgress()
 	if not Quest then return end
+	local tr = trackingFor(Path)
+	local entry = tr and tr[Path]
+	local objs = type(entry) == "table" and entry.Objectives or nil
 	for i, obj in ipairs(Quest.Obj) do
-		if obj.T == "Train" then
-			Progress[i] = math.min(Totals[obj.Stat] or 0, obj.N)
-		elseif obj.T == "Mob" then
-			Progress[i] = Kills[i] or 0
-		elseif obj.T == "Summon" then
-			Progress[i] = Summoned and 1 or 0
+		if type(objs) == "table" then
+			local o = objs[i]
+			if o == nil then o = objs[tostring(i)] end
+			if type(o) == "table" then
+				local p = tonumber(o.Progress)
+				if p then Progress[i] = math.min(p, obj.N) end
+			else
+				Progress[i] = obj.N
+			end
+		else
+			if obj.T == "Mob" then Progress[i] = Kills[i] or 0
+			elseif obj.T == "Summon" then Progress[i] = Summoned and 1 or 0
+			else Progress[i] = Progress[i] or 0 end
 		end
 		Done[i] = (Progress[i] or 0) >= obj.N
 	end
