@@ -304,6 +304,7 @@ local function setQuest(i)
 	pendingRedeem = {}
 	unequip()
 	stopHold()
+	ensurePinned()
 	refreshProgress()
 	State = "active"
 	dbg("quest set", Path, Quest.Name)
@@ -802,7 +803,11 @@ end
 
 task.spawn(function()
 	while Gen == genv.__InfinityQuestGen do
-		if Running and Line then refreshTotals() refreshProgress() end
+		if Running and Line then
+			refreshTotals()
+			ensurePinned()
+			refreshProgress()
+		end
 		task.wait(CONFIG.STAT_POLL)
 	end
 end)
