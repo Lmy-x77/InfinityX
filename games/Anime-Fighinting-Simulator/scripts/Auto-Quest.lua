@@ -456,6 +456,7 @@ local function applyServerProgress()
 	local objs = entry.Objectives
 	if type(objs) ~= "table" then return end
 	local now = os.clock()
+	local trusted = meta.replica or meta.live
 	for i, obj in ipairs(Quest.Obj) do
 		local o = objs[i]
 		if o == nil then o = objs[tostring(i)] end
@@ -464,18 +465,24 @@ local function applyServerProgress()
 			local p = tonumber(o.Progress)
 			if p then
 				p = math.min(p, obj.N)
-				Progress[i] = p
-				remember(Path, i, p)
-				Done[i] = p >= obj.N
-				if obj.T == "Train" and Totals[obj.Stat] then
-					Baseline[i] = Totals[obj.Stat] - p
+				if p ~= Progress[i] then
+					Progress[i] = p
+					remember(Path, i, p)
+					LastProgressAt = now
 				end
-				LastProgressAt = now
+				if p >= obj.N then
+					Done[i] = true
+				else
+					Done[i] = false
+				end
+				if obj.T == "Train" and Totals[obj.Stat] then
+					Baseline[i] = math.max(Totals[obj.Stat] - p, 0)
+				end
 			end
-		elseif meta.replica and not SeenPresent[i] and not Done[i] then
+		elseif trusted and not SeenPresent[i] and not Done[i] then
 			setDone(i, obj.N)
 			if obj.T == "Train" and Totals[obj.Stat] then
-				Baseline[i] = Totals[obj.Stat] - obj.N
+				Baseline[i] = math.max(Totals[obj.Stat] - obj.N, 0)
 			end
 			dbg("pre-completed (never seen present)", Path, i)
 		end
@@ -546,12 +553,11 @@ local function setQuest(i)
 		local v = saved and saved[j]
 		if type(v) == "number" then
 			Progress[j] = math.min(v, obj.N)
-			if Progress[j] >= obj.N then Done[j] = true end
 		end
 		if obj.T == "Train" then
 			local total = Totals[obj.Stat]
 			if total then
-				Baseline[j] = total - (Progress[j] or 0)
+				Baseline[j] = math.max(total - (Progress[j] or 0), 0)
 			end
 		end
 	end
@@ -616,9 +622,6 @@ local function updateLocalProgress()
 					Progress[i] = est
 					remember(Path, i, est)
 					LastProgressAt = os.clock()
-				end
-				if (Progress[i] or 0) >= obj.N then
-					Done[i] = true
 				end
 			end
 		end
@@ -1395,7 +1398,7 @@ end
 
 function M.GetLines()
 	local names = {}
-	for name in pairs(M.Lines) do names[#names + 1] = name end
+	for name in pairs(M.Lines) do names[#name and #names + 1 or 1] = name end
 	table.sort(names)
 	return names
 end
