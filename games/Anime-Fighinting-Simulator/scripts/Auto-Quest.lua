@@ -394,10 +394,10 @@ local function poll()
 	for _, obj in ipairs(objects) do
 		if type(obj) == "table" then
 			if hasPrefixKeys(obj, prefix, 24) then
-				considerTable(obj, now, false)
+				considerTable(obj, now, true)
 			end
 			local tr = rawget(obj, "Tracking")
-			if type(tr) == "table" then considerTable(tr, now, false) end
+			if type(tr) == "table" then considerTable(tr, now, true) end
 			local data = rawget(obj, "data")
 			if type(data) ~= "table" then data = rawget(obj, "Data") end
 			if type(data) == "table" then
@@ -431,11 +431,14 @@ local function selectTracking()
 			local ok = pcall(function()
 				for k, v in pairs(t) do
 					if type(k) == "string" and k:sub(1, #prefix) == prefix and type(v) == "table" and not Line.Completed[k] then
-						local i = indexOfSuffix(k:sub(#prefix + 1))
-						if i then
-							local at = meta.changedAt or 0
-							if not bestIdx or i > bestIdx or (i == bestIdx and at > bestAt) then
-								bestPath, bestEntry, bestTable, bestIdx, bestAt = k, v, t, i, at
+						local objs = v.Objectives
+						if type(objs) == "table" and next(objs) ~= nil then
+							local i = indexOfSuffix(k:sub(#prefix + 1))
+							if i then
+								local at = meta.changedAt or 0
+								if not bestIdx or i > bestIdx or (i == bestIdx and at > bestAt) then
+									bestPath, bestEntry, bestTable, bestIdx, bestAt = k, v, t, i, at
+								end
 							end
 						end
 					end
@@ -461,7 +464,7 @@ local function applyServerProgress()
 	local ok, entry = pcall(function() return BestTable[Path] end)
 	if not ok or type(entry) ~= "table" then return end
 	local objs = entry.Objectives
-	if type(objs) ~= "table" then return end
+	if type(objs) ~= "table" or next(objs) == nil then return end
 	local now = os.clock()
 	local trusted = meta.replica
 	for i, obj in ipairs(Quest.Obj) do
