@@ -4,6 +4,7 @@ local CONFIG = {
 	ACTIVE_TRAIN_INTERVAL = 0.05,
 	STAT_POLL = 1,
 	SELECT_INTERVAL = 0.5,
+	SETTLE_TIME = 1,
 	REDEEM_RETRY = 2,
 	START_RETRY = 5,
 	FOLLOW_RETRY = 5,
@@ -138,6 +139,7 @@ local Baseline = {}
 local TrackingMeta = setmetatable({}, { __mode = "k" })
 local BestPath = nil
 local BestEntry = nil
+local BestTable = nil
 local State = "idle"
 local Message = nil
 local StartedAt = 0
@@ -260,7 +262,7 @@ local function suffixOf(path)
 	return path:sub(#Line.Prefix + 2)
 end
 
-local function considerTable(t, now)
+local function considerTable(t, now, replica)
 	if type(t) ~= "table" or not Line then return end
 	local prefix = Line.Prefix .. "."
 	local keys = {}
@@ -291,10 +293,12 @@ local function considerTable(t, now)
 	if meta and CurIdx > 0 and maxIdx < CurIdx and not hasPath then return end
 	table.sort(keys)
 	local parts = {}
+	local keyParts = {}
 	for _, k in ipairs(keys) do
 		local entry = t[k]
 		local objs = type(entry) == "table" and entry.Objectives or nil
 		local seg = k .. "="
+		local keySeg = k .. "="
 		if type(objs) == "table" then
 			local idxs = {}
 			for i in pairs(objs) do idxs[#idxs + 1] = i end
@@ -302,19 +306,37 @@ local function considerTable(t, now)
 			for _, i in ipairs(idxs) do
 				local o = objs[i]
 				seg ..= tostring(i) .. ":" .. tostring(type(o) == "table" and o.Progress or "?") .. ","
+				keySeg ..= tostring(i) .. ","
 			end
 		else
 			seg ..= "nil"
+			keySeg ..= "nil"
 		end
 		parts[#parts + 1] = seg
+		keyParts[#keyParts + 1] = keySeg
 	end
 	local sig = table.concat(parts, "|")
+	local keySig = table.concat(keyParts, "|")
 	if not meta then
-		TrackingMeta[t] = { sig = sig, changedAt = now, live = false }
-	elseif meta.sig ~= sig then
-		meta.sig = sig
-		meta.changedAt = now
-		meta.live = true
+		TrackingMeta[t] = {
+			sig = sig,
+			keySig = keySig,
+			changedAt = now,
+			keyStableSince = now,
+			live = false,
+			replica = replica and true or false,
+		}
+	else
+		if replica then meta.replica = true end
+		if meta.sig ~= sig then
+			meta.sig = sig
+			meta.changedAt = now
+			meta.live = true
+		end
+		if meta.keySig ~= keySig then
+			meta.keySig = keySig
+			meta.keyStableSince = now
+		end
 	end
 end
 
@@ -329,7 +351,7 @@ local function pruneMeta()
 	local oldest, oldestAt
 	for t, meta in pairs(TrackingMeta) do
 		count += 1
-		if not meta.live and not tableHasCurrent(t) and (not oldestAt or meta.changedAt < oldestAt) then
+		if not meta.replica and not meta.live and not tableHasCurrent(t) and (not oldestAt or meta.changedAt < oldestAt) then
 			oldest, oldestAt = t, meta.changedAt
 		end
 	end
@@ -338,7 +360,7 @@ local function pruneMeta()
 		count -= 1
 		oldest, oldestAt = nil, nil
 		for t, meta in pairs(TrackingMeta) do
-			if not meta.live and not tableHasCurrent(t) and (not oldestAt or meta.changedAt < oldestAt) then
+			if not meta.replica and not meta.live and not tableHasCurrent(t) and (not oldestAt or meta.changedAt < oldestAt) then
 				oldest, oldestAt = t, meta.changedAt
 			end
 		end
@@ -359,20 +381,20 @@ local function poll()
 	for _, obj in ipairs(objects) do
 		if type(obj) == "table" then
 			local tr = rawget(obj, "Tracking")
-			if type(tr) == "table" then considerTable(tr, now) end
+			if type(tr) == "table" then considerTable(tr, now, false) end
 			local data = rawget(obj, "data")
 			if type(data) ~= "table" then data = rawget(obj, "Data") end
 			if type(data) == "table" then
 				local pd = rawget(data, DATA_KEY)
 				if type(pd) == "table" then
 					pcall(ingestStats, pd)
-					considerTable(pd, now)
+					considerTable(pd, now, true)
 					local tr2 = rawget(pd, "Tracking")
-					if type(tr2) == "table" then considerTable(tr2, now) end
+					if type(tr2) == "table" then considerTable(tr2, now, true) end
 					for _, v in pairs(pd) do
 						if type(v) == "table" then
 							local tr3 = rawget(v, "Tracking")
-							if type(tr3) == "table" then considerTable(tr3, now) end
+							if type(tr3) == "table" then considerTable(tr3, now, true) end
 						end
 					end
 				end
@@ -387,7 +409,7 @@ local function poll()
 					break
 				end
 			end
-			if hit then considerTable(obj, now) end
+			if hit then considerTable(obj, now, false) end
 		end
 	end
 	pruneMeta()
@@ -396,17 +418,17 @@ end
 local function selectTracking()
 	if not Line then return nil end
 	local prefix = Line.Prefix .. "."
-	local bestPath, bestEntry, bestIdx, bestLive, bestAt
+	local bestPath, bestEntry, bestTable, bestIdx, bestScore, bestAt
 	for t, meta in pairs(TrackingMeta) do
 		local ok = pcall(function()
 			for k, v in pairs(t) do
 				if type(k) == "string" and k:sub(1, #prefix) == prefix and type(v) == "table" and not Line.Completed[k] then
 					local i = indexOfSuffix(k:sub(#prefix + 1))
 					if i then
-						local live = meta.live and 1 or 0
+						local score = (meta.replica and 4 or 0) + (meta.live and 2 or 0)
 						local at = meta.changedAt or 0
-						if not bestIdx or i > bestIdx or (i == bestIdx and (live > bestLive or (live == bestLive and at > bestAt))) then
-							bestPath, bestEntry, bestIdx, bestLive, bestAt = k, v, i, live, at
+						if not bestIdx or i > bestIdx or (i == bestIdx and (score > bestScore or (score == bestScore and at > bestAt))) then
+							bestPath, bestEntry, bestTable, bestIdx, bestScore, bestAt = k, v, t, i, score, at
 						end
 					end
 				end
@@ -414,47 +436,49 @@ local function selectTracking()
 		end)
 		if not ok then TrackingMeta[t] = nil end
 	end
-	return bestPath, bestEntry
+	return bestPath, bestEntry, bestTable
 end
 
 local function applyServerProgress()
-	if not Quest or not Path or not Line then return end
-	local merged = {}
-	local any = false
-	for t in pairs(TrackingMeta) do
-		local ok = pcall(function()
-			local entry = t[Path]
-			if type(entry) ~= "table" then return end
-			local objs = entry.Objectives
-			if type(objs) ~= "table" then return end
-			for i = 1, #Quest.Obj do
-				local o = objs[i]
-				if o == nil then o = objs[tostring(i)] end
-				if type(o) == "table" then
-					local p = tonumber(o.Progress)
-					if p then
-						any = true
-						if not merged[i] or p > merged[i] then merged[i] = p end
-					end
+	if not Quest or not Path or not BestTable or BestPath ~= Path then return end
+	local meta = TrackingMeta[BestTable]
+	if not meta then return end
+	local ok, entry = pcall(function() return BestTable[Path] end)
+	if not ok or type(entry) ~= "table" then return end
+	local objs = entry.Objectives
+	if type(objs) ~= "table" then return end
+	local now = os.clock()
+	local stable = (now - (meta.keyStableSince or meta.changedAt or now)) >= CONFIG.SETTLE_TIME
+	local trusted = meta.replica or (meta.live and stable)
+	for i, obj in ipairs(Quest.Obj) do
+		local o = objs[i]
+		if o == nil then o = objs[tostring(i)] end
+		if type(o) == "table" then
+			local p = tonumber(o.Progress)
+			if p then
+				p = math.min(p, obj.N)
+				local floor = ServerProgress[i] or 0
+				if p < floor then p = floor end
+				ServerProgress[i] = p
+				if p ~= Progress[i] then
+					Progress[i] = p
+					remember(Path, i, p)
+					LastProgressAt = now
+				end
+				if obj.T == "Train" and Totals[obj.Stat] then
+					Baseline[i] = Totals[obj.Stat] - p
 				end
 			end
-		end)
-		if not ok then TrackingMeta[t] = nil end
-	end
-	if not any then return end
-	for i, obj in ipairs(Quest.Obj) do
-		local p = merged[i]
-		if p ~= nil then
-			p = math.min(p, obj.N)
-			local cur = Progress[i] or 0
-			if p > cur then
-				Progress[i] = p
-				remember(Path, i, p)
-				LastProgressAt = os.clock()
-			end
-			ServerProgress[i] = math.max(ServerProgress[i] or 0, p)
-			if obj.T == "Train" and Totals[obj.Stat] then
-				Baseline[i] = Totals[obj.Stat] - (Progress[i] or 0)
+		elseif trusted then
+			if (Progress[i] or 0) < obj.N then
+				Progress[i] = obj.N
+				ServerProgress[i] = obj.N
+				remember(Path, i, obj.N)
+				LastProgressAt = now
+				if obj.T == "Train" and Totals[obj.Stat] then
+					Baseline[i] = Totals[obj.Stat] - obj.N
+				end
+				dbg("objective absent = complete", Path, i)
 			end
 		end
 	end
@@ -523,6 +547,7 @@ local function setQuest(i)
 		local v = saved and saved[j]
 		if type(v) == "number" then
 			Progress[j] = math.min(v, obj.N)
+			ServerProgress[j] = Progress[j]
 		end
 		if obj.T == "Train" then
 			local total = Totals[obj.Stat]
@@ -545,7 +570,6 @@ local function setQuest(i)
 	pendingRedeem = {}
 	unequip()
 	stopHold()
-	applyServerProgress()
 	State = "active"
 	dbg("quest set", Path, Quest.Name)
 end
@@ -571,12 +595,13 @@ end
 
 local function refreshSelection()
 	if not Line then return false end
-	BestPath, BestEntry = selectTracking()
+	BestPath, BestEntry, BestTable = selectTracking()
 	if not BestPath then return false end
 	if Path ~= BestPath then
 		adoptPath(BestPath)
-		BestPath, BestEntry = selectTracking()
+		BestPath, BestEntry, BestTable = selectTracking()
 	end
+	applyServerProgress()
 	return true
 end
 
@@ -811,6 +836,7 @@ local function finishCurrent()
 	Baseline = {}
 	BestPath = nil
 	BestEntry = nil
+	BestTable = nil
 	local done = true
 	for _, s in ipairs(Line.Order) do
 		if not Line.Completed[Line.Prefix .. "." .. s] then
@@ -851,9 +877,12 @@ Zap.autoQuestEvent.setCallback(function(ev)
 				MEM[LineName].Quests[ev.questPath] = nil
 				MEM[LineName].Completed[ev.questPath] = nil
 			end
-			for t in pairs(TrackingMeta) do
-				local ok = pcall(function() return t[ev.questPath] ~= nil end)
-				if ok then TrackingMeta[t] = nil end
+			for t, meta in pairs(TrackingMeta) do
+				local ok, has = pcall(function() return t[ev.questPath] ~= nil end)
+				if ok and has then
+					meta.keyStableSince = os.clock()
+					meta.live = false
+				end
 			end
 		end
 	elseif ev.kind == "NextStarted" then
@@ -864,7 +893,6 @@ Zap.autoQuestEvent.setCallback(function(ev)
 			end
 			adoptPath(path)
 			refreshSelection()
-			applyServerProgress()
 		end
 	end
 end)
@@ -912,10 +940,7 @@ end
 
 local function discover()
 	poll()
-	if refreshSelection() then
-		applyServerProgress()
-		return true
-	end
+	if refreshSelection() then return true end
 	local oldTimeout = Zap.CONFIG.CALL_TIMEOUT
 	Zap.CONFIG.CALL_TIMEOUT = CONFIG.PROBE_TIMEOUT
 	local prevPath = nil
@@ -1353,7 +1378,6 @@ task.spawn(function()
 		if Running and Line then
 			poll()
 			refreshSelection()
-			applyServerProgress()
 			updateLocalProgress()
 		end
 		task.wait(CONFIG.STAT_POLL)
@@ -1403,6 +1427,7 @@ function M.Start(name)
 	TrackingMeta = setmetatable({}, { __mode = "k" })
 	BestPath = nil
 	BestEntry = nil
+	BestTable = nil
 	LockedModel = nil
 	LockedId = nil
 	LockedMob = nil
@@ -1439,6 +1464,7 @@ function M.Stop()
 	LineName = nil
 	BestPath = nil
 	BestEntry = nil
+	BestTable = nil
 end
 
 function M.GetStatus()
