@@ -372,6 +372,18 @@ local function pruneMeta()
 	end
 end
 
+local function hasPrefixKeys(t, prefix, limit)
+	local n = 0
+	for k, v in pairs(t) do
+		n += 1
+		if n > limit then return false end
+		if type(k) == "string" and k:sub(1, #prefix) == prefix and type(v) == "table" then
+			return true
+		end
+	end
+	return false
+end
+
 local function poll()
 	if not Line then return end
 	if type(getgc) ~= "function" then return end
@@ -381,6 +393,9 @@ local function poll()
 	local prefix = Line.Prefix .. "."
 	for _, obj in ipairs(objects) do
 		if type(obj) == "table" then
+			if hasPrefixKeys(obj, prefix, 24) then
+				considerTable(obj, now, false)
+			end
 			local tr = rawget(obj, "Tracking")
 			if type(tr) == "table" then considerTable(tr, now, false) end
 			local data = rawget(obj, "data")
@@ -390,27 +405,18 @@ local function poll()
 				if type(pd) == "table" then
 					pcall(ingestStats, pd)
 					considerTable(pd, now, true)
-					local tr2 = rawget(pd, "Tracking")
-					if type(tr2) == "table" then considerTable(tr2, now, true) end
 					for _, v in pairs(pd) do
 						if type(v) == "table" then
-							local tr3 = rawget(v, "Tracking")
-							if type(tr3) == "table" then considerTable(tr3, now, true) end
+							considerTable(v, now, true)
+							for _, w in pairs(v) do
+								if type(w) == "table" then
+									considerTable(w, now, true)
+								end
+							end
 						end
 					end
 				end
 			end
-			local n = 0
-			local hit = false
-			for k, v in pairs(obj) do
-				n += 1
-				if n > 12 then break end
-				if type(k) == "string" and k:sub(1, #prefix) == prefix and type(v) == "table" then
-					hit = true
-					break
-				end
-			end
-			if hit then considerTable(obj, now, false) end
 		end
 	end
 	pruneMeta()
@@ -938,41 +944,37 @@ local function discover()
 	if refreshSelection() then return true end
 	local oldTimeout = Zap.CONFIG.CALL_TIMEOUT
 	Zap.CONFIG.CALL_TIMEOUT = CONFIG.PROBE_TIMEOUT
-	local prevPath = nil
+	local firstOpen = nil
 	for i, suffix in ipairs(Line.Order) do
 		if not alive() then break end
 		local path = Line.Prefix .. "." .. suffix
 		if Line.Completed[path] then continue end
-		local results = table.pack(pcall(Zap.startQuest.call, path))
+		if not firstOpen then firstOpen = path end
+		local results = table.pack(pcall(Zap.followQuest.call, path))
 		local ok = results[1] == true and results[2] == true
-		local msg = results[1] == true and results[3] or results[2]
-		local m = tostring(msg or ""):lower()
-		dbg("probe", path, ok, msg)
-		if m:find("redeem") or m:find("completed") or m:find("finished") then
-			markCompleted(path)
-		elseif m:find("requirement") or m:find("locked") or m:find("previous") then
-			Zap.CONFIG.CALL_TIMEOUT = oldTimeout
-			if prevPath then
-				adoptPath(prevPath)
-				StartOk = false
-				if msg then Message = msg end
-				return true
-			end
-		elseif ok or m:find("already") or m:find("active") or m:find("progress") or m:find("started") then
+		dbg("follow-probe", path, ok)
+		if ok then
 			Zap.CONFIG.CALL_TIMEOUT = oldTimeout
 			adoptPath(path)
 			StartOk = true
-			return true
-		else
-			Zap.CONFIG.CALL_TIMEOUT = oldTimeout
-			adoptPath(path)
-			StartOk = false
-			if msg then Message = msg end
+			poll()
+			refreshSelection()
 			return true
 		end
-		prevPath = path
 	end
 	Zap.CONFIG.CALL_TIMEOUT = oldTimeout
+	if firstOpen then
+		local results = table.pack(pcall(Zap.startQuest.call, firstOpen))
+		local ok = results[1] == true and results[2] == true
+		local msg = results[1] == true and results[3] or results[2]
+		dbg("start", firstOpen, ok, msg)
+		adoptPath(firstOpen)
+		StartOk = ok == true
+		if msg then Message = msg end
+		poll()
+		refreshSelection()
+		return true
+	end
 	State = "done"
 	Message = "line complete"
 	return false
@@ -1317,20 +1319,12 @@ local function driver()
 		local now = os.clock()
 		if not StartOk and now - LastStart >= CONFIG.START_RETRY then
 			LastStart = now
-			local results = table.pack(pcall(Zap.startQuest.call, Path))
+			local results = table.pack(pcall(Zap.followQuest.call, Path))
 			local ok = results[1] == true and results[2] == true
-			local msg = results[1] == true and results[3] or results[2]
-			local m = tostring(msg or ""):lower()
-			dbg("start", Path, ok, msg)
-			if ok or m:find("active") or m:find("progress") or (m:find("already") and not m:find("redeem") and not m:find("completed")) then
+			dbg("follow", Path, ok)
+			if ok then
 				StartOk = true
-				pcall(Zap.followQuest.call, Path)
 				LastProgressAt = os.clock()
-			elseif m:find("redeem") or m:find("completed") or m:find("finished") then
-				finishCurrent()
-				continue
-			elseif msg then
-				Message = msg
 			end
 		end
 		if now - LastFollow >= CONFIG.FOLLOW_RETRY then
@@ -1398,7 +1392,9 @@ end
 
 function M.GetLines()
 	local names = {}
-	for name in pairs(M.Lines) do names[#name and #names + 1 or 1] = name end
+	for name in pairs(M.Lines) do
+		names[#names + 1] = name
+	end
 	table.sort(names)
 	return names
 end
