@@ -134,9 +134,9 @@ local Path = nil
 local Quest = nil
 local CurIdx = 0
 local Progress = {}
-local ServerProgress = {}
+local Done = {}
+local SeenPresent = {}
 local Baseline = {}
-local SeenObjectives = {}
 local TrackingMeta = setmetatable({}, { __mode = "k" })
 local BestPath = nil
 local BestEntry = nil
@@ -440,6 +440,13 @@ local function selectTracking()
 	return bestPath, bestEntry, bestTable
 end
 
+local function setDone(i, v)
+	Done[i] = true
+	Progress[i] = v
+	remember(Path, i, v)
+	LastProgressAt = os.clock()
+end
+
 local function applyServerProgress()
 	if not Quest or not Path or not BestTable or BestPath ~= Path then return end
 	local meta = TrackingMeta[BestTable]
@@ -448,42 +455,34 @@ local function applyServerProgress()
 	if not ok or type(entry) ~= "table" then return end
 	local objs = entry.Objectives
 	if type(objs) ~= "table" then return end
-	if next(objs) == nil then
-		if not SeenObjectives[Path] then return end
-	else
-		SeenObjectives[Path] = true
-	end
 	local now = os.clock()
-	local stable = (now - (meta.keyStableSince or meta.changedAt or now)) >= CONFIG.SETTLE_TIME
-	local trusted = meta.replica or (meta.live and stable)
+	local trusted = meta.replica or meta.live
 	for i, obj in ipairs(Quest.Obj) do
 		local o = objs[i]
 		if o == nil then o = objs[tostring(i)] end
 		if type(o) == "table" then
+			SeenPresent[i] = true
 			local p = tonumber(o.Progress)
 			if p then
 				p = math.min(p, obj.N)
-				ServerProgress[i] = p
 				if p ~= Progress[i] then
 					Progress[i] = p
 					remember(Path, i, p)
 					LastProgressAt = now
 				end
+				if p >= obj.N then
+					Done[i] = true
+				end
 				if obj.T == "Train" and Totals[obj.Stat] then
 					Baseline[i] = Totals[obj.Stat] - p
 				end
 			end
-		elseif trusted then
-			if (Progress[i] or 0) < obj.N then
-				Progress[i] = obj.N
-				ServerProgress[i] = obj.N
-				remember(Path, i, obj.N)
-				LastProgressAt = now
-				if obj.T == "Train" and Totals[obj.Stat] then
-					Baseline[i] = Totals[obj.Stat] - obj.N
-				end
-				dbg("objective absent = complete", Path, i)
+		elseif trusted and not SeenPresent[i] and not Done[i] then
+			setDone(i, obj.N)
+			if obj.T == "Train" and Totals[obj.Stat] then
+				Baseline[i] = Totals[obj.Stat] - obj.N
 			end
+			dbg("pre-completed (never seen present)", Path, i)
 		end
 	end
 end
@@ -544,13 +543,15 @@ local function setQuest(i)
 	end
 	refreshTotals()
 	Progress = {}
-	ServerProgress = {}
+	Done = {}
+	SeenPresent = {}
 	Baseline = {}
 	local saved = LineName and MEM[LineName] and MEM[LineName].Quests[Path]
 	for j, obj in ipairs(Quest.Obj) do
 		local v = saved and saved[j]
 		if type(v) == "number" then
 			Progress[j] = math.min(v, obj.N)
+			if Progress[j] >= obj.N then Done[j] = true end
 		end
 		if obj.T == "Train" then
 			local total = Totals[obj.Stat]
@@ -611,7 +612,7 @@ end
 local function updateLocalProgress()
 	if not Quest then return end
 	for i, obj in ipairs(Quest.Obj) do
-		if obj.T == "Train" then
+		if obj.T == "Train" and not Done[i] then
 			local total = Totals[obj.Stat]
 			if total then
 				if Baseline[i] == nil then Baseline[i] = total end
@@ -621,6 +622,9 @@ local function updateLocalProgress()
 					remember(Path, i, est)
 					LastProgressAt = os.clock()
 				end
+				if (Progress[i] or 0) >= obj.N then
+					Done[i] = true
+				end
 			end
 		end
 	end
@@ -628,8 +632,8 @@ end
 
 local function allDone()
 	if not Quest or #Quest.Obj == 0 then return false end
-	for i, obj in ipairs(Quest.Obj) do
-		if (Progress[i] or 0) < obj.N then return false end
+	for i = 1, #Quest.Obj do
+		if not Done[i] then return false end
 	end
 	return true
 end
@@ -637,7 +641,7 @@ end
 local function currentObjective()
 	if not Quest then return nil end
 	for i, obj in ipairs(Quest.Obj) do
-		if (Progress[i] or 0) < obj.N then return i, obj end
+		if not Done[i] then return i, obj end
 	end
 	return nil
 end
@@ -680,12 +684,12 @@ local function findChampionId()
 end
 
 local function addProgress(i, amount)
-	if not Quest or not Quest.Obj[i] then return end
+	if not Quest or not Quest.Obj[i] or Done[i] then return end
 	local obj = Quest.Obj[i]
 	local before = Progress[i] or 0
-	if before >= obj.N then return end
 	Progress[i] = math.min(before + amount, obj.N)
 	remember(Path, i, Progress[i])
+	if Progress[i] >= obj.N then Done[i] = true end
 	LastProgressAt = os.clock()
 end
 
@@ -716,7 +720,7 @@ local function nearKill(typeName, pos, key)
 	if not root or not pos then return end
 	if (root.Position - pos).Magnitude > CONFIG.KILL_RADIUS then return end
 	for i, obj in ipairs(Quest.Obj) do
-		if obj.T == "Mob" and nameMatch(typeName, obj.Mob) and (Progress[i] or 0) < obj.N then
+		if obj.T == "Mob" and nameMatch(typeName, obj.Mob) and not Done[i] then
 			if key then DeadSeen[key] = os.clock() end
 			addProgress(i, 1)
 			dbg("near kill", typeName, Progress[i], obj.N)
@@ -835,7 +839,8 @@ local function finishCurrent()
 	Path = nil
 	Quest = nil
 	Progress = {}
-	ServerProgress = {}
+	Done = {}
+	SeenPresent = {}
 	Baseline = {}
 	BestPath = nil
 	BestEntry = nil
@@ -865,6 +870,9 @@ Zap.autoQuestEvent.setCallback(function(ev)
 	local prefix = Line.Prefix .. "."
 	if ev.kind == "Completed" and ev.questPath then
 		pendingRedeem[ev.questPath] = true
+		if ev.questPath == Path and Quest then
+			for i = 1, #Quest.Obj do Done[i] = true end
+		end
 	elseif ev.kind == "LineComplete" then
 		if alive() and ev.questPath and ev.questPath:sub(1, #prefix) == prefix then
 			markCompleted(Path)
@@ -872,11 +880,11 @@ Zap.autoQuestEvent.setCallback(function(ev)
 		end
 	elseif ev.kind == "Restarted" then
 		Progress = {}
-		ServerProgress = {}
+		Done = {}
+		SeenPresent = {}
 		Baseline = {}
 		if ev.questPath then
 			Line.Completed[ev.questPath] = nil
-			SeenObjectives[ev.questPath] = nil
 			if LineName and MEM[LineName] then
 				MEM[LineName].Quests[ev.questPath] = nil
 				MEM[LineName].Completed[ev.questPath] = nil
@@ -922,22 +930,6 @@ local function tryRedeem()
 		task.wait(0.25)
 		poll()
 		return true
-	end
-	if Quest then
-		for i = #Quest.Obj, 1, -1 do
-			local obj = Quest.Obj[i]
-			if (Progress[i] or 0) >= obj.N then
-				if obj.T == "Train" and Totals[obj.Stat] then
-					Progress[i] = obj.N - 1
-					Baseline[i] = Totals[obj.Stat] - (obj.N - 1)
-				else
-					Progress[i] = obj.N - 1
-				end
-				ServerProgress[i] = Progress[i]
-				remember(Path, i, Progress[i])
-				break
-			end
-		end
 	end
 	State = "active"
 	return false
@@ -1427,9 +1419,9 @@ function M.Start(name)
 	Quest = nil
 	CurIdx = 0
 	Progress = {}
-	ServerProgress = {}
+	Done = {}
+	SeenPresent = {}
 	Baseline = {}
-	SeenObjectives = {}
 	TrackingMeta = setmetatable({}, { __mode = "k" })
 	BestPath = nil
 	BestEntry = nil
@@ -1485,7 +1477,7 @@ function M.GetStatus()
 			else
 				label = "Summon Champion"
 			end
-			objectives[#objectives + 1] = { Label = label, Done = Progress[i] or 0, Need = obj.N }
+			objectives[#objectives + 1] = { Label = label, Done = Progress[i] or 0, Need = obj.N, Complete = Done[i] == true }
 		end
 	end
 	local redeemed, total = 0, 0
