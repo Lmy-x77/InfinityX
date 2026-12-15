@@ -9258,6 +9258,10 @@ function Library:CreateWindow(WindowInfo)
 
             Library.Introing = false
 
+            if Library._ShowToggleButton then
+                Library._ShowToggleButton()
+            end
+
             task.defer(function()
                 --// Recalcula o que foi pulado durante a animação, espalhado em vários frames
                 local Count = 0
@@ -11096,6 +11100,7 @@ function Library:CreateWindow(WindowInfo)
             CanvasSize = UDim2.new(0, 0, 0, 0),
             ScrollBarImageColor3 = "OutlineColor",
             ScrollBarThickness = 3,
+            ScrollingDirection = Enum.ScrollingDirection.Y,
             Size = UDim2.new(1, 0, 0, 0),
             LayoutOrder = 4,
             ZIndex = 9002,
@@ -11115,8 +11120,10 @@ function Library:CreateWindow(WindowInfo)
             Parent = DialogContainer,
         })
         New("UIPadding", {
+            PaddingTop = UDim.new(0, 2),
             PaddingBottom = UDim.new(0, 5),
-            PaddingRight = UDim.new(0, 6),
+            PaddingLeft = UDim.new(0, 3),
+            PaddingRight = UDim.new(0, 3),
             Parent = DialogContainer,
         })
         
@@ -11652,6 +11659,66 @@ do
 
         local ToggleBtnAnimInfo = TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
         local ToggleBtnFadeInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+        --// Posição: colado no topo da tela (descontando a barra do Roblox)
+        local ToggleBtnTopMargin = 4 --// distância da borda do topo, ajuste aqui
+        local GuiInsetY = 0
+        pcall(function()
+            GuiInsetY = cloneref(game:GetService("GuiService")):GetGuiInset().Y
+        end)
+
+        local ToggleBtnRestPosition = UDim2.new(0.5, 0, 0, ToggleBtnTopMargin - GuiInsetY)
+        local ToggleBtnHiddenPosition = UDim2.new(0.5, 0, 0, ToggleBtnTopMargin - GuiInsetY - 28)
+
+        local ToggleBtnScale = New("UIScale", {
+            Scale = 0.6,
+            Parent = ToggleBtnFrame,
+        })
+
+        local ToggleBtnStrokes = {}
+        for _, Child in ToggleBtnFrame:GetChildren() do
+            if Child:IsA("UIStroke") then
+                table.insert(ToggleBtnStrokes, Child)
+            end
+        end
+
+        --// Estado inicial: invisível até a intro terminar
+        ToggleBtnFrame.Visible = false
+        ToggleBtnFrame.Position = ToggleBtnHiddenPosition
+        ToggleBtnFrame.BackgroundTransparency = 1
+        ToggleBtnIcon.ImageTransparency = 1
+        for _, Stroke in ToggleBtnStrokes do
+            Stroke.Transparency = 1
+        end
+
+        local ToggleBtnShown = false
+        local function ShowToggleButton()
+            if ToggleBtnShown or Library.Unloaded then
+                return
+            end
+            ToggleBtnShown = true
+
+            ToggleBtnFrame.Visible = true
+
+            local SlideInfo = TweenInfo.new(0.6, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            local PopInfo = TweenInfo.new(0.65, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+            local FadeInfo = TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+            TweenService:Create(ToggleBtnFrame, SlideInfo, { Position = ToggleBtnRestPosition }):Play()
+            TweenService:Create(ToggleBtnFrame, FadeInfo, { BackgroundTransparency = 0 }):Play()
+            TweenService:Create(ToggleBtnScale, PopInfo, { Scale = 1 }):Play()
+            TweenService:Create(ToggleBtnIcon, FadeInfo, { ImageTransparency = 0 }):Play()
+            for _, Stroke in ToggleBtnStrokes do
+                TweenService:Create(Stroke, FadeInfo, { Transparency = 0 }):Play()
+            end
+        end
+
+        Library._ShowToggleButton = ShowToggleButton
+
+        --// Sem AutoShow não existe intro: o botão precisa aparecer para poder abrir a UI
+        if not WindowInfo.AutoShow then
+            ShowToggleButton()
+        end
 
         local function UpdateToggleButton(SkipAnim)
             local IsOpen = Library.Toggled
