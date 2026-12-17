@@ -1,5 +1,5 @@
 local Library = {
-  Version = "BETA - 1.0.2f"
+  Version = "BETA - 1.0.0f"
 }
 
 function missing(t, f, fallback)
@@ -58,10 +58,12 @@ local DEFAULTS = {
   TitleText = nil,
   TitlePrefix = "",
   TitleSuffix = "",
-  TitleColor = Color3.fromRGB(245, 245, 250),
+  TitleColor = Color3.fromRGB(232, 232, 238),
   TitleSize = 13,
   TitleOffset = 5,
   TitleOutline = true,
+  TitleRichText = true,
+  BillboardOffset = Vector3.new(0, 2.9, 0),
 
   ShowDistance = false,
   DistanceUnit = "studs",
@@ -422,10 +424,10 @@ local function createBillboard(state, options)
     gui.Name = "Cortex_ESPTitle"
     gui.Adornee = root
     gui.AlwaysOnTop = true
-    gui.LightInfluence = 0
     gui.ResetOnSpawn = false
     gui.Active = false
     gui.ClipsDescendants = false
+    gui.LightInfluence = 0
     gui.Size = UDim2.fromOffset(240, 24)
     gui.MaxDistance = math.huge
 
@@ -465,14 +467,15 @@ local function createBillboard(state, options)
     label.AutomaticSize = Enum.AutomaticSize.X
     label.Font = Enum.Font.Code
     label.TextSize = options.TitleSize
+    label.RichText = options.TitleRichText ~= false
     label.TextColor3 = options.TitleColor
+    label.TextStrokeTransparency = options.TitleOutline and 0 or 1
     label.TextStrokeColor3 = Color3.new(0, 0, 0)
-    label.TextStrokeTransparency = options.TitleOutline and 0.15 or 1
     label.TextXAlignment = Enum.TextXAlignment.Center
     label.TextYAlignment = Enum.TextYAlignment.Center
     label.Parent = background
 
-    gui.Parent = root
+    gui.Parent = state.Target
     return gui
   end)
 
@@ -729,21 +732,32 @@ local function updateTitle(state, options, camera, minX, minY, centerX, targetSi
     end
 
     safeSet(billboard, "Adornee", root)
-    safeSet(billboard, "StudsOffsetWorldSpace", Vector3.new(0, targetSize.Y * 0.5 + 0.65, 0))
+    safeSet(billboard, "StudsOffsetWorldSpace", options.BillboardOffset or Vector3.new(0, 2.9, 0))
     safeSet(billboard, "Enabled", true)
 
     local background = billboard:FindFirstChild("BG")
     local label = background and background:FindFirstChild("Tag")
     local stroke = background and background:FindFirstChild("Stroke")
 
+    if background then
+      background.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
+      background.BackgroundTransparency = 0.22
+    end
+
     if label then
       label.Text = title
+      label.RichText = options.TitleRichText ~= false
       label.TextColor3 = options.TitleColor
       label.TextSize = options.TitleSize
-      label.TextStrokeTransparency = options.TitleOutline and 0.15 or 1
+      label.TextStrokeColor3 = Color3.new(0, 0, 0)
+      label.TextStrokeTransparency = options.TitleOutline and 0 or 1
+      label.TextXAlignment = Enum.TextXAlignment.Center
+      label.TextYAlignment = Enum.TextYAlignment.Center
     end
 
     if stroke then
+      stroke.Thickness = 1
+      stroke.Transparency = 0.35
       stroke.Color = options.Color
     end
 
