@@ -1,5 +1,5 @@
 local Library = {
-  Version = "BETA - 1.0.0f"
+  Version = "BETA - 1.0.2f"
 }
 
 function missing(t, f, fallback)
@@ -408,7 +408,11 @@ local function createHighlight(adornee, options)
 end
 
 local function createBillboard(state, options)
-  if state.Billboard then return state.Billboard end
+  if state.Billboard and state.Billboard.Parent then
+    return state.Billboard
+  end
+
+  state.Billboard = nil
 
   local root = getRoot(state.Target, state.Parts)
   if not root then return nil end
@@ -420,13 +424,45 @@ local function createBillboard(state, options)
     gui.AlwaysOnTop = true
     gui.LightInfluence = 0
     gui.ResetOnSpawn = false
-    gui.Size = UDim2.fromOffset(240, 22)
-    gui.MaxDistance = 1000000
+    gui.Active = false
+    gui.ClipsDescendants = false
+    gui.Size = UDim2.fromOffset(240, 24)
+    gui.MaxDistance = math.huge
+
+    local background = Instance.new("Frame")
+    background.Name = "BG"
+    background.AnchorPoint = Vector2.new(0.5, 0.5)
+    background.Position = UDim2.fromScale(0.5, 0.5)
+    background.Size = UDim2.fromOffset(0, 0)
+    background.AutomaticSize = Enum.AutomaticSize.XY
+    background.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
+    background.BackgroundTransparency = 0.22
+    background.BorderSizePixel = 0
+    background.Parent = gui
+
+    local padding = Instance.new("UIPadding")
+    padding.PaddingLeft = UDim.new(0, 7)
+    padding.PaddingRight = UDim.new(0, 7)
+    padding.PaddingTop = UDim.new(0, 2)
+    padding.PaddingBottom = UDim.new(0, 2)
+    padding.Parent = background
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 4)
+    corner.Parent = background
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Name = "Stroke"
+    stroke.Thickness = 1
+    stroke.Transparency = 0.35
+    stroke.Color = options.Color
+    stroke.Parent = background
 
     local label = Instance.new("TextLabel")
-    label.Name = "Title"
+    label.Name = "Tag"
     label.BackgroundTransparency = 1
-    label.Size = UDim2.fromScale(1, 1)
+    label.Size = UDim2.fromOffset(0, 13)
+    label.AutomaticSize = Enum.AutomaticSize.X
     label.Font = Enum.Font.Code
     label.TextSize = options.TitleSize
     label.TextColor3 = options.TitleColor
@@ -434,9 +470,9 @@ local function createBillboard(state, options)
     label.TextStrokeTransparency = options.TitleOutline and 0.15 or 1
     label.TextXAlignment = Enum.TextXAlignment.Center
     label.TextYAlignment = Enum.TextYAlignment.Center
-    label.Parent = gui
+    label.Parent = background
 
-    gui.Parent = LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui") or workspace
+    gui.Parent = root
     return gui
   end)
 
@@ -678,40 +714,55 @@ local function updateTitle(state, options, camera, minX, minY, centerX, targetSi
     title = string.format("%s  [%d %s]", title, math.floor(distance + 0.5), options.DistanceUnit or "studs")
   end
 
-  if options.TitleMode == "Billboard" then
+  local titleMode = string.lower(tostring(options.TitleMode or "Drawing"))
+
+  if titleMode == "billboard" then
     hideDrawing(state.TitleDrawing)
+
     local billboard = createBillboard(state, options)
+    if not billboard then return end
 
-    if billboard then
-      local root = getRoot(state.Target, state.Parts)
-      if root then
-        safeSet(billboard, "Adornee", root)
-        safeSet(billboard, "StudsOffsetWorldSpace", Vector3.new(0, targetSize.Y * 0.5 + 0.65, 0))
-        safeSet(billboard, "Enabled", true)
-        local label = billboard:FindFirstChild("Title")
-        if label then
-          label.Text = title
-          label.TextColor3 = options.TitleColor
-          label.TextSize = options.TitleSize
-          label.TextStrokeTransparency = options.TitleOutline and 0.15 or 1
-        end
-      end
-    end
-  else
-    if state.Billboard then
-      safeSet(state.Billboard, "Enabled", false)
+    local root = getRoot(state.Target, state.Parts)
+    if not root then
+      safeSet(billboard, "Enabled", false)
+      return
     end
 
-    local text = ensureDrawingText(state)
-    if text then
-      safeSet(text, "Text", title)
-      safeSet(text, "Position", Vector2.new(centerX, minY - options.TitleOffset - options.TitleSize))
-      safeSet(text, "Color", options.TitleColor)
-      safeSet(text, "Size", options.TitleSize)
-      safeSet(text, "Outline", options.TitleOutline)
-      safeSet(text, "Center", true)
-      safeSet(text, "Visible", true)
+    safeSet(billboard, "Adornee", root)
+    safeSet(billboard, "StudsOffsetWorldSpace", Vector3.new(0, targetSize.Y * 0.5 + 0.65, 0))
+    safeSet(billboard, "Enabled", true)
+
+    local background = billboard:FindFirstChild("BG")
+    local label = background and background:FindFirstChild("Tag")
+    local stroke = background and background:FindFirstChild("Stroke")
+
+    if label then
+      label.Text = title
+      label.TextColor3 = options.TitleColor
+      label.TextSize = options.TitleSize
+      label.TextStrokeTransparency = options.TitleOutline and 0.15 or 1
     end
+
+    if stroke then
+      stroke.Color = options.Color
+    end
+
+    return
+  end
+
+  if state.Billboard then
+    safeSet(state.Billboard, "Enabled", false)
+  end
+
+  local text = ensureDrawingText(state)
+  if text then
+    safeSet(text, "Text", title)
+    safeSet(text, "Position", Vector2.new(centerX, minY - options.TitleOffset - options.TitleSize))
+    safeSet(text, "Color", options.TitleColor)
+    safeSet(text, "Size", options.TitleSize)
+    safeSet(text, "Outline", options.TitleOutline)
+    safeSet(text, "Center", true)
+    safeSet(text, "Visible", true)
   end
 end
 
