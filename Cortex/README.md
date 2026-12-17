@@ -59,7 +59,7 @@ Cortex lets you create separate ESP instances. Each instance has its own setting
 Host the library file somewhere that provides its raw Lua source, then load it like this:
 
 ```lua
-local Cortex = loadstring(game:HttpGet("RAW_CORTEX_URL"))()
+local Cortex = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/InfinityX/refs/heads/library/Cortex/source.lua"))()
 ```
 
 The returned value is the library table. Use it to create one or more ESP instances with `Cortex:Create()`.
@@ -71,7 +71,7 @@ The returned value is the library table. Use it to create one or more ESP instan
 ## ◈ Quick Start
 
 ```lua
-local Cortex = loadstring(game:HttpGet("RAW_CORTEX_URL"))()
+local Cortex = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/InfinityX/refs/heads/library/Cortex/source.lua"))()
 
 local BossESP = Cortex:Create("BossESP", {
   Color = Color3.fromRGB(190, 75, 90),
@@ -545,7 +545,7 @@ After destroying an instance, create a new one with `Cortex:Create()` if you nee
 ### Boss ESP
 
 ```lua
-local Cortex = loadstring(game:HttpGet("RAW_CORTEX_URL"))()
+local Cortex = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/InfinityX/refs/heads/library/Cortex/source.lua"))()
 
 local BossESP = Cortex:Create("BossESP", {
   Color = Color3.fromRGB(190, 75, 90),
@@ -581,7 +581,7 @@ end
 ### ESP for Multiple Objects
 
 ```lua
-local Cortex = loadstring(game:HttpGet("RAW_CORTEX_URL"))()
+local Cortex = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/InfinityX/refs/heads/library/Cortex/source.lua"))()
 
 local ObjectESP = Cortex:Create("ObjectESP", {
   BoxType = "2D",
