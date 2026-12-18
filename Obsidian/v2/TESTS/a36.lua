@@ -24,6 +24,50 @@ end
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local Mouse = cloneref(LocalPlayer:GetMouse())
 
+--// Notify (InfinityX) \\--
+local LibNotify
+do
+    local Loaded, Result = pcall(function()
+        return loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/InfinityX/refs/heads/library/NotifyLib/source.lua"))()
+    end)
+
+    if Loaded and typeof(Result) == "table" then
+        LibNotify = Result
+
+        pcall(function()
+            LibNotify:AddTheme("InfinityX", {
+                Background = Color3.fromRGB(16, 15, 22),
+                BackgroundTransparency = 0,
+                StrokeColor = Color3.fromRGB(170, 140, 220),
+                StrokeTransparency = 0.78,
+                GlyphColor = Color3.fromRGB(14, 12, 20),
+                TitleColor = Color3.fromRGB(240, 235, 255),
+                TextColor = Color3.fromRGB(165, 158, 185),
+                Sheen = 0.04,
+                Tint = 0.1,
+                Palette = {
+                    Info = Color3.fromRGB(170, 140, 220),
+                    Success = Color3.fromRGB(120, 220, 160),
+                    Warning = Color3.fromRGB(240, 190, 90),
+                    Error = Color3.fromRGB(240, 100, 120),
+                    Loading = Color3.fromRGB(190, 160, 255),
+                    Custom = Color3.fromRGB(210, 180, 255),
+                },
+            })
+            LibNotify:SetTheme("InfinityX")
+            LibNotify:SetConfig({
+                CornerRadius = 10,
+                IconStyle = "Soft",
+                ProgressStyle = "Bar",
+                AnimationIn = "Slide",
+                Width = 300,
+                Duration = 5,
+                CloseButton = true,
+            })
+        end)
+    end
+end
+
 local Labels = {}
 local Buttons = {}
 local Toggles = {}
@@ -206,19 +250,19 @@ local Library = {
     OriginalMinSize = Vector2.new(480, 360),
     MinSize = Vector2.new(480, 360),
     DPIScale = 1,
-    CornerRadius = 6,
+    CornerRadius = 4,
 
     IsLightTheme = false,
     Scheme = {
-      BackgroundColor = Color3.fromRGB(10, 9, 13),
-      MainColor = Color3.fromRGB(19, 16, 25),
-      AccentColor = Color3.fromRGB(184, 155, 232),
-      OutlineColor = Color3.fromRGB(47, 41, 58),
-      FontColor = Color3.fromRGB(237, 233, 245),
-      Font = Font.fromEnum(Enum.Font.Gotham),
-
-      RedColor = Color3.fromRGB(255, 78, 88),
-      DarkColor = Color3.fromRGB(6, 5, 9),
+      BackgroundColor = Color3.fromRGB(10, 10, 12),
+      MainColor = Color3.fromRGB(20, 20, 24),
+      AccentColor = Color3.fromRGB(170, 140, 220),
+      OutlineColor = Color3.fromRGB(45, 45, 55),
+      FontColor = Color3.fromRGB(235, 235, 255),
+      Font = Font.fromEnum(Enum.Font.Code),
+    
+      RedColor = Color3.fromRGB(255, 70, 70),
+      DarkColor = Color3.fromRGB(5, 5, 8),
       WhiteColor = Color3.fromRGB(255, 255, 255),
     },
 
@@ -234,7 +278,7 @@ local UI_CONFIG = {
     ElementSpacing = 8,
     CornerRadius = 6,
     HeaderHeight = 35,
-    AnimTime = 0.20,
+    AnimTime = 0.18,
 
     --// Window Entrance
     IntroWidth = 480,
@@ -355,7 +399,7 @@ local Templates = {
         CornerRadius = 10,
         NotifySide = "Right",
         ShowCustomCursor = true,
-        Font = Enum.Font.Gotham,
+        Font = Enum.Font.Code,
         ToggleKeybind = Enum.KeyCode.RightControl,
         MobileButtonsSide = "Left",
         UnlockMouseWhileOpen = true,
@@ -2285,6 +2329,11 @@ function Library:Unload()
     end
 
     Library.Unloaded = true
+    if LibNotify then
+        pcall(function()
+            LibNotify:Destroy()
+        end)
+    end
     ScreenGui:Destroy()
 
     getgenv().Library = nil
@@ -3404,7 +3453,7 @@ do
 
         local Holder = New("Frame", {
             BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 6 + MarginTop + MarginBottom),
+            Size = UDim2.new(1, 0, 0, (Text and 20 or 6) + MarginTop + MarginBottom),            
             Parent = Container,
         })
 
@@ -3422,14 +3471,13 @@ do
 
         if Text then
             
-            local BoldFont = Font.new(Library.Scheme.Font.Family, Enum.FontWeight.Bold)
+            local BoldFont = Font.fromEnum(Enum.Font.GothamBold)
 
             local TextLabel = New("TextLabel", {
-                AutomaticSize = Enum.AutomaticSize.X,
                 BackgroundTransparency = 1,
-                Size = UDim2.fromScale(1, 0),
+                Size = UDim2.fromScale(1, 1),
                 Text = string.upper(Text),
-                TextSize = 13,
+                TextSize = 16,
                 FontFace = BoldFont,
                 TextTransparency = AccentColor and 0 or 0.35,
                 TextXAlignment = Enum.TextXAlignment.Center,
@@ -3446,10 +3494,9 @@ do
                 Library.Registry[TextLabel].TextColor3 = "AccentColor"
             end
 
-            local X, _ = Library:GetTextBounds(string.upper(Text), BoldFont, TextLabel.TextSize, TextLabel.AbsoluteSize.X)
+            local X, _ = Library:GetTextBounds(string.upper(Text), BoldFont, TextLabel.TextSize, 1000)
             local SizeX = X // 2 + 12
 
-            
             local LeftLine = New("Frame", {
                 AnchorPoint = Vector2.new(0, 0.5),
                 BackgroundColor3 = AccentColor and Library.Scheme.AccentColor or "MainColor",
@@ -6487,39 +6534,17 @@ do
         )
         Library:AddOutline(TabboxWrapper)
 
-        -- Segmented navigation rail
+        -- Tab button row inside the styled container
         local TabButtonRow = New("Frame", {
-            Name = "TabButtonRow",
-            BackgroundColor3 = "MainColor",
-            BackgroundTransparency = 0.12,
-            BorderSizePixel = 0,
-            Position = UDim2.fromOffset(8, 7),
-            Size = UDim2.new(1, -16, 0, 32),
-            ClipsDescendants = true,
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, 36),
             Parent = TabboxWrapper,
-        })
-        New("UICorner", {
-            CornerRadius = UDim.new(0, 9),
-            Parent = TabButtonRow,
-        })
-        New("UIStroke", {
-            Color = "OutlineColor",
-            Transparency = 0.45,
-            Thickness = 1,
-            Parent = TabButtonRow,
-        })
-        New("UIPadding", {
-            PaddingLeft = UDim.new(0, 4),
-            PaddingRight = UDim.new(0, 4),
-            PaddingTop = UDim.new(0, 3),
-            PaddingBottom = UDim.new(0, 3),
-            Parent = TabButtonRow,
         })
         New("UIListLayout", {
             FillDirection = Enum.FillDirection.Horizontal,
             HorizontalFlex = Enum.UIFlexAlignment.Fill,
             VerticalAlignment = Enum.VerticalAlignment.Center,
-            Padding = UDim.new(0, 4),
+            Padding = UDim.new(0, 0),
             Parent = TabButtonRow,
         })
 
@@ -6549,57 +6574,34 @@ do
 
             -- Icon button for this tab
             local Button = New("TextButton", {
-                Name = "TabButton_" .. tostring(Name),
                 BackgroundTransparency = 1,
-                Size = UDim2.new(0, 0, 1, 0),
+                Size = UDim2.fromOffset(0, 34),
                 Text = "",
-                AutoButtonColor = false,
                 Parent = TabButtonRow,
-            })
-
-            -- Soft selected surface behind the icon
-            local ButtonSurface = New("Frame", {
-                Name = "SelectionSurface",
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                BackgroundColor3 = "AccentColor",
-                BackgroundTransparency = 1,
-                BorderSizePixel = 0,
-                Position = UDim2.fromScale(0.5, 0.5),
-                Size = UDim2.new(1, -8, 1, -6),
-                ZIndex = Button.ZIndex + 1,
-                Parent = Button,
-            })
-            New("UICorner", {
-                CornerRadius = UDim.new(0, 7),
-                Parent = ButtonSurface,
             })
 
             local ButtonIcon
             if BoxIcon then
                 ButtonIcon = New("ImageLabel", {
                     AnchorPoint = Vector2.new(0.5, 0.5),
-                    BackgroundTransparency = 1,
                     Image = BoxIcon.Url,
-                    ImageColor3 = BoxIcon.Custom and "WhiteColor" or "FontColor",
+                    ImageColor3 = BoxIcon.Custom and "WhiteColor" or "AccentColor",
                     ImageRectOffset = BoxIcon.ImageRectOffset,
                     ImageRectSize = BoxIcon.ImageRectSize,
-                    ImageTransparency = 0.42,
+                    ImageTransparency = 0.5,
                     Position = UDim2.fromScale(0.5, 0.5),
-                    Size = UDim2.fromOffset(19, 19),
-                    ZIndex = Button.ZIndex + 2,
+                    Size = UDim2.fromOffset(20, 20),
                     Parent = Button,
                 })
             end
 
-            -- Compact accent indicator at the bottom of the selected tab
+            -- Accent indicator bar at the bottom
             local Indicator = New("Frame", {
                 AnchorPoint = Vector2.new(0.5, 1),
                 BackgroundColor3 = "AccentColor",
                 BackgroundTransparency = 1,
-                BorderSizePixel = 0,
-                Position = UDim2.new(0.5, 0, 1, -1),
-                Size = UDim2.new(0, 16, 0, 2),
-                ZIndex = Button.ZIndex + 3,
+                Position = UDim2.new(0.5, 0, 1, 0),
+                Size = UDim2.new(0.6, 0, 0, 2),
                 Parent = Button,
             })
             table.insert(
@@ -6613,7 +6615,7 @@ do
             -- Content container for this tab's elements (inside the styled wrapper)
             local TabContainer = New("Frame", {
                 BackgroundTransparency = 1,
-                Position = UDim2.fromOffset(0, 46),
+                Position = UDim2.fromOffset(0, 37),
                 Size = UDim2.new(1, 0, 0, 0),
                 Visible = false,
                 Parent = TabboxWrapper,
@@ -6623,10 +6625,10 @@ do
                 Parent = TabContainer,
             })
             New("UIPadding", {
-                PaddingBottom = UDim.new(0, 8),
-                PaddingLeft = UDim.new(0, 10),
-                PaddingRight = UDim.new(0, 10),
-                PaddingTop = UDim.new(0, 8),
+                PaddingBottom = UDim.new(0, 6),
+                PaddingLeft = UDim.new(0, 7),
+                PaddingRight = UDim.new(0, 7),
+                PaddingTop = UDim.new(0, 5),
                 Parent = TabContainer,
             })
 
@@ -6644,20 +6646,10 @@ do
                     InnerTabbox.ActiveTab:Hide()
                 end
 
-                TweenService:Create(ButtonSurface, InnerTabTweenInfo, {
-                    BackgroundTransparency = 0.84,
-                    Size = UDim2.new(1, -6, 1, -4),
-                }):Play()
                 if ButtonIcon then
-                    TweenService:Create(ButtonIcon, InnerTabTweenInfo, {
-                        ImageTransparency = 0,
-                        ImageColor3 = BoxIcon.Custom and Library.Scheme.WhiteColor or Library.Scheme.AccentColor,
-                    }):Play()
+                    TweenService:Create(ButtonIcon, InnerTabTweenInfo, { ImageTransparency = 0 }):Play()
                 end
-                TweenService:Create(Indicator, InnerTabTweenInfo, {
-                    BackgroundTransparency = 0,
-                    Size = UDim2.new(0, 18, 0, 2),
-                }):Play()
+                TweenService:Create(Indicator, InnerTabTweenInfo, { BackgroundTransparency = 0, Size = UDim2.new(0.6, 0, 0, 2) }):Play()
                 TabContainer.Visible = true
 
                 InnerTabbox.ActiveTab = Tab
@@ -6665,37 +6657,14 @@ do
             end
 
             function Tab:Hide()
-                TweenService:Create(ButtonSurface, InnerTabTweenInfo, {
-                    BackgroundTransparency = 1,
-                    Size = UDim2.new(1, -8, 1, -6),
-                }):Play()
                 if ButtonIcon then
-                    TweenService:Create(ButtonIcon, InnerTabTweenInfo, {
-                        ImageTransparency = 0.42,
-                        ImageColor3 = BoxIcon.Custom and Library.Scheme.WhiteColor or Library.Scheme.FontColor,
-                    }):Play()
+                    TweenService:Create(ButtonIcon, InnerTabTweenInfo, { ImageTransparency = 0.5 }):Play()
                 end
-                TweenService:Create(Indicator, InnerTabTweenInfo, { BackgroundTransparency = 1 }):Play()
+                TweenService:Create(Indicator, InnerTabTweenInfo, { BackgroundTransparency = 1, Size = UDim2.new(0, 0, 0, 2) }):Play()
                 TabContainer.Visible = false
 
                 InnerTabbox.ActiveTab = nil
             end
-
-            Button.MouseEnter:Connect(function()
-                if InnerTabbox.ActiveTab ~= Tab then
-                    TweenService:Create(ButtonSurface, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-                        BackgroundTransparency = 0.93,
-                    }):Play()
-                end
-            end)
-
-            Button.MouseLeave:Connect(function()
-                if InnerTabbox.ActiveTab ~= Tab then
-                    TweenService:Create(ButtonSurface, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-                        BackgroundTransparency = 1,
-                    }):Play()
-                end
-            end)
 
 
             function Tab:Resize()
@@ -6726,7 +6695,7 @@ do
                     -- Atualiza o tamanho externo do Tabbox
                     TabboxWrapper.Size = UDim2.new(
                         1, 0,
-                        0, 46 + ContentHeight + 16
+                        0, 37 + ContentHeight + 12
                     )
 
                     -- Atualiza o Groupbox pai
@@ -6815,6 +6784,84 @@ function Library:SetNotifySide(Side: string)
 end
 
 function Library:Notify(...)
+    if LibNotify then
+        local Info = select(1, ...)
+        local Raw = typeof(Info) == "table" and Info or {
+            Description = tostring(Info),
+            Duration = select(2, ...),
+            SoundId = select(3, ...),
+        }
+
+        local Time = Raw.Duration or Raw.Time or 5
+        local Steps = typeof(Raw.Steps) == "number" and Raw.Steps or nil
+        local Side = Library.NotifySide:lower() == "left" and "Left" or "Right"
+        local Place = Raw.Position
+        local Position = Side
+        if Place == "Bottom" then
+            Position = "Bottom " .. Side
+        elseif Place == "Center" then
+            Position = Side
+        else
+            Position = "Top " .. Side
+        end
+
+        local Icon = Raw.Icon or Raw.BigIcon
+        local Options = {
+            Title = Raw.Title ~= nil and tostring(Raw.Title) or tostring(Raw.Description or ""),
+            Content = Raw.Title ~= nil and tostring(Raw.Description or "") or "",
+            Type = Raw.Type,
+            Position = Position,
+            Color = Raw.IconColor,
+            Icon = IsValidCustomIcon(Icon) and Icon or nil,
+            Sound = Raw.SoundId,
+            Stack = Steps == nil,
+        }
+
+        if Steps then
+            Options.Value = 0
+            Options.Persistent = true
+        elseif Raw.Persist or typeof(Time) == "Instance" then
+            Options.Persistent = true
+        else
+            Options.Duration = Time
+        end
+
+        local Handle = LibNotify:Send(Options)
+        local Data = { Destroyed = false }
+
+        if typeof(Time) == "Instance" then
+            Time.Destroying:Once(function()
+                Data:Destroy()
+            end)
+        end
+
+        function Data:ChangeTitle(Text)
+            Handle.Update({ Title = tostring(Text) })
+        end
+
+        function Data:ChangeDescription(Text)
+            Handle.Update({ Content = tostring(Text) })
+        end
+
+        function Data:ChangeStep(NewStep)
+            if Steps then
+                Handle.Update({ Value = math.clamp((NewStep or 0) / Steps, 0, 1) })
+            end
+        end
+
+        function Data:Resize() end
+
+        function Data:Destroy()
+            if Data.Destroyed then
+                return
+            end
+            Data.Destroyed = true
+            Handle.Dismiss()
+        end
+
+        return Data
+    end
+
     local Data = {}
     local Info = select(1, ...)
 
@@ -11006,7 +11053,7 @@ function Library:CreateWindow(WindowInfo)
         local DialogScroll
         local ButtonsHolder
         local FooterButtonsList = {}
-        local DialogVerticalMargin = 32 -- mantém uma margem confortável sem comprimir o conteúdo
+        local DialogVerticalMargin = 48 -- espaço mínimo entre o dialog e o topo/rodapé da MainFrame
         local MainFrameSizeConn
 
         DialogOverlay = New("TextButton", {
@@ -11022,17 +11069,17 @@ function Library:CreateWindow(WindowInfo)
         })
         TweenService:Create(
             DialogOverlay,
-            TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-            { BackgroundTransparency = 0.42 }
+            TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            { BackgroundTransparency = 0.45 }
         ):Play()
 
         DialogFrame = New("CanvasGroup", {
             Active = true,
             AnchorPoint = Vector2.new(0.5, 0.5),
-            BackgroundColor3 = "MainColor",
+            BackgroundColor3 = "BackgroundColor",
             GroupTransparency = 1,
-            Position = UDim2.new(0.5, 0, 0.5, 10),
-            Size = UDim2.fromOffset(440, 0),
+            Position = UDim2.new(0.5, 0, 0.5, 26),
+            Size = UDim2.fromOffset(300, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
             ZIndex = 9001,
             Parent = DialogOverlay,
@@ -11054,33 +11101,33 @@ function Library:CreateWindow(WindowInfo)
             Parent = DialogFrame,
         })
         local DialogScale = New("UIScale", {
-            Scale = 0.96,
+            Scale = 0.9,
             Parent = DialogFrame,
         })
         TweenService:Create(
             DialogScale,
-            TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+            TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
             { Scale = 1 }
         ):Play()
         TweenService:Create(
             DialogFrame,
-            TweenInfo.new(0.30, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+            TweenInfo.new(0.4, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
             { Position = UDim2.fromScale(0.5, 0.5) }
         ):Play()
         TweenService:Create(
             DialogFrame,
-            TweenInfo.new(0.20, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
             { GroupTransparency = 0 }
         ):Play()
         local _InnerPadding = New("UIPadding", {
-            PaddingBottom = UDim.new(0, 18),
-            PaddingLeft = UDim.new(0, 18),
-            PaddingRight = UDim.new(0, 18),
-            PaddingTop = UDim.new(0, 18),
+            PaddingBottom = UDim.new(0, 15),
+            PaddingLeft = UDim.new(0, 15),
+            PaddingRight = UDim.new(0, 15),
+            PaddingTop = UDim.new(0, 15),
             Parent = InnerContainer,
         })
         local _InnerLayout = New("UIListLayout", {
-            Padding = UDim.new(0, 12),
+            Padding = UDim.new(0, 10),
             SortOrder = Enum.SortOrder.LayoutOrder,
             Parent = InnerContainer,
         })
@@ -11105,7 +11152,7 @@ function Library:CreateWindow(WindowInfo)
 
         local TitleRow = New("Frame", {
             BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 30),
+            Size = UDim2.new(1, 0, 0, 20),
             AutomaticSize = Enum.AutomaticSize.Y,
             LayoutOrder = 1,
             ZIndex = 9002,
@@ -11122,31 +11169,20 @@ function Library:CreateWindow(WindowInfo)
         if Info.Icon then
             local ParsedIcon = Library:GetCustomIcon(Info.Icon)
             if ParsedIcon then
-                local IconHolder = New("Frame", {
-                    BackgroundColor3 = "AccentColor",
-                    BackgroundTransparency = 0.87,
-                    BorderSizePixel = 0,
-                    Size = UDim2.fromOffset(30, 30),
+                local IconImg = New("ImageLabel", {
+                    BackgroundTransparency = 1,
+                    Size = UDim2.fromOffset(16, 16),
+                    Image = ParsedIcon.Url,
+                    ImageColor3 = "FontColor",
+                    ImageRectOffset = ParsedIcon.ImageRectOffset,
+                    ImageRectSize = ParsedIcon.ImageRectSize,
                     LayoutOrder = 1,
                     ZIndex = 9002,
                     Parent = TitleRow,
                 })
-                New("UICorner", {
-                    CornerRadius = UDim.new(0, 9),
-                    Parent = IconHolder,
-                })
-                local IconImg = New("ImageLabel", {
-                    AnchorPoint = Vector2.new(0.5, 0.5),
-                    BackgroundTransparency = 1,
-                    Position = UDim2.fromScale(0.5, 0.5),
-                    Size = UDim2.fromOffset(16, 16),
-                    Image = ParsedIcon.Url,
-                    ImageColor3 = Info.TitleColor or "AccentColor",
-                    ImageRectOffset = ParsedIcon.ImageRectOffset,
-                    ImageRectSize = ParsedIcon.ImageRectSize,
-                    ZIndex = 9003,
-                    Parent = IconHolder,
-                })
+                if Info.TitleColor then
+                    IconImg.ImageColor3 = Info.TitleColor
+                end
             end
         end
 
@@ -11155,7 +11191,8 @@ function Library:CreateWindow(WindowInfo)
             Size = UDim2.new(1, 0, 0, 18),
             AutomaticSize = Enum.AutomaticSize.Y,
             Text = Info.Title,
-            TextSize = 19,
+            FontFace = Font.fromEnum(Enum.Font.GothamBold),
+            TextSize = 17,
             TextXAlignment = Enum.TextXAlignment.Left,
             LayoutOrder = 2,
             ZIndex = 9002,
@@ -11170,8 +11207,8 @@ function Library:CreateWindow(WindowInfo)
             Size = UDim2.new(1, 0, 0, 14),
             AutomaticSize = Enum.AutomaticSize.Y,
             Text = Info.Description,
-            TextSize = 13,
-            TextTransparency = Info.DescriptionColor and 0 or 0.28,
+            TextSize = 14,
+            TextTransparency = Info.DescriptionColor and 0 or 0.2,
             TextXAlignment = Enum.TextXAlignment.Left,
             TextWrapped = true,
             LayoutOrder = 2,
@@ -11187,9 +11224,8 @@ function Library:CreateWindow(WindowInfo)
             BorderSizePixel = 0,
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
             CanvasSize = UDim2.new(0, 0, 0, 0),
-            ScrollBarImageColor3 = "AccentColor",
-            ScrollBarImageTransparency = 0.35,
-            ScrollBarThickness = 2,
+            ScrollBarImageColor3 = "OutlineColor",
+            ScrollBarThickness = 3,
             ScrollingDirection = Enum.ScrollingDirection.Y,
             Size = UDim2.new(1, 0, 0, 0),
             LayoutOrder = 4,
@@ -11205,21 +11241,21 @@ function Library:CreateWindow(WindowInfo)
             Parent = DialogScroll,
         })
         local _DialogContainerLayout = New("UIListLayout", {
-            Padding = UDim.new(0, 10),
+            Padding = UDim.new(0, 8),
             SortOrder = Enum.SortOrder.LayoutOrder,
             Parent = DialogContainer,
         })
         New("UIPadding", {
-            PaddingTop = UDim.new(0, 3),
-            PaddingBottom = UDim.new(0, 7),
-            PaddingLeft = UDim.new(0, 4),
-            PaddingRight = UDim.new(0, 4),
+            PaddingTop = UDim.new(0, 2),
+            PaddingBottom = UDim.new(0, 5),
+            PaddingLeft = UDim.new(0, 3),
+            PaddingRight = UDim.new(0, 3),
             Parent = DialogContainer,
         })
         
         local _Sep2 = New("Frame", {
             BackgroundColor3 = "OutlineColor",
-            BackgroundTransparency = 0,
+            BackgroundTransparency = 0.5,
             BorderSizePixel = 0,
             Size = UDim2.new(1, 0, 0, 1),
             LayoutOrder = 5,
@@ -11244,8 +11280,7 @@ function Library:CreateWindow(WindowInfo)
             Parent = ButtonsHolder,
         })
         New("UIPadding", {
-            PaddingTop = UDim.new(0, 7),
-            PaddingBottom = UDim.new(0, 1),
+            PaddingTop = UDim.new(0, 5),
             Parent = ButtonsHolder,
         })
 
@@ -11255,9 +11290,8 @@ function Library:CreateWindow(WindowInfo)
         }
 
         function Dialog:Resize()
-            local AvailableWidth = math.max(MainFrame.AbsoluteSize.X - 28, 280)
-            local MaxWidth = math.min(AvailableWidth, Library.IsMobile and 520 or 560)
-            local MinWidth = math.min(Library.IsMobile and 320 or 440, MaxWidth)
+            local MaxWidth = MainFrame.AbsoluteSize.X * 0.75
+            local MinWidth = 400
 
             local TotalButtonWidth = 0
             local ButtonCount = 0
@@ -11269,15 +11303,15 @@ function Library:CreateWindow(WindowInfo)
                 TotalButtonWidth = TotalButtonWidth + BtnWrap.Container.Size.X.Offset
             end
 
-            local TargetWidth = math.min(math.max(MinWidth, 460), MaxWidth)
+            local TargetWidth = MinWidth
             if HasButtons then
-                local RequiredWidth = TotalButtonWidth + ((ButtonCount - 1) * 8) + 36
-                TargetWidth = math.clamp(RequiredWidth, MinWidth, MaxWidth)
+                local RequiredWidth = TotalButtonWidth + ((ButtonCount - 1) * 8) + 30
+                TargetWidth = math.max(MinWidth, math.min(RequiredWidth, MaxWidth))
             end
 
             DialogFrame.Size = UDim2.fromOffset(TargetWidth, 0)
 
-            local _DescX, DescY = Library:GetTextBounds(DescriptionLabel.Text, Library.Scheme.Font, 13, TargetWidth - 40)
+            local _DescX, DescY = Library:GetTextBounds(DescriptionLabel.Text, Library.Scheme.Font, 14, TargetWidth - 30)
             DescriptionLabel.Size = UDim2.new(1, 0, 0, DescY)
 
             local HasElements = false
@@ -11351,14 +11385,14 @@ function Library:CreateWindow(WindowInfo)
                 CurrentMenu:Close()
             end
 
-            local CloseDuration = 0.19
+            local CloseDuration = 0.28
             local CloseInfo = TweenInfo.new(CloseDuration, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-            local OverlayCloseInfo = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+            local OverlayCloseInfo = TweenInfo.new(0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 
-            TweenService:Create(DialogScale, CloseInfo, { Scale = 0.98 }):Play()
+            TweenService:Create(DialogScale, CloseInfo, { Scale = 0.95 }):Play()
             TweenService:Create(DialogFrame, CloseInfo, {
                 GroupTransparency = 1,
-                Position = UDim2.new(0.5, 0, 0.5, 8),
+                Position = UDim2.new(0.5, 0, 0.5, 18),
             }):Play()
             TweenService:Create(DialogOverlay, OverlayCloseInfo, {
                 BackgroundTransparency = 1,
@@ -11427,24 +11461,30 @@ function Library:CreateWindow(WindowInfo)
                 BackgroundColor3 = BtnColor,
                 BorderColor3 = BtnOutline,
                 BackgroundTransparency = WaitTime > 0 and 0.5 or 0,
-                Size = UDim2.fromOffset(0, 34),
+                Size = UDim2.fromOffset(0, 26),
                 Text = "",
                 AutoButtonColor = false,
                 ZIndex = 9002,
                 Parent = ButtonContainer,
             })
-            Library:AddOutline(TextBtn)
+            local BtnStroke = New("UIStroke", {
+                Color = BtnOutline,
+                Thickness = 1,
+                Transparency = Variant == "Primary" and 1 or 0.3,
+                Parent = TextBtn,
+            })
+            local BtnScale = New("UIScale", { Parent = TextBtn })
             table.insert(
                 Library.Corners,
                 New("UICorner", { 
-                    CornerRadius = UDim.new(0, math.max(7, Library.CornerRadius - 2)), 
+                    CornerRadius = UDim.new(0, Library.CornerRadius), 
                     Parent = TextBtn 
                 })
             )
 
             local _BtnPadding = New("UIPadding", {
-                PaddingLeft = UDim.new(0, 15),
-                PaddingRight = UDim.new(0, 15),
+                PaddingLeft = UDim.new(0, 18),
+                PaddingRight = UDim.new(0, 18),
                 Parent = TextBtn,
             })
 
@@ -11459,16 +11499,17 @@ function Library:CreateWindow(WindowInfo)
                 BackgroundTransparency = 1,
                 Size = UDim2.fromScale(1, 1),
                 Text = ButtonInfo.Title or ButtonIdx,
+                FontFace = Font.fromEnum(Enum.Font.GothamMedium),
                 TextColor3 = TextColor,
                 TextTransparency = WaitTime > 0 and 0.5 or 0,
-                TextSize = 13,
+                TextSize = 14,
                 ZIndex = 9002,
                 Parent = TextBtn,
             })
             
-            local LabelX, _ = Library:GetTextBounds(BtnLabel.Text, Library.Scheme.Font, 14, 250)
-            ButtonContainer.Size = UDim2.fromOffset(LabelX + 32, 34)
-            TextBtn.Size = UDim2.fromOffset(LabelX + 32, 34)
+            local LabelX, _ = Library:GetTextBounds(BtnLabel.Text, Font.fromEnum(Enum.Font.GothamMedium), 14, 250)
+            ButtonContainer.Size = UDim2.fromOffset(LabelX + 36, 30)
+            TextBtn.Size = UDim2.fromOffset(LabelX + 36, 30)
 
             local ProgressBar
             if WaitTime > 0 then
@@ -11520,6 +11561,29 @@ function Library:CreateWindow(WindowInfo)
                     BackgroundColor3 = ActiveColor
                 }):Play()
             end)
+
+            TextBtn.MouseEnter:Connect(function()
+                if not IsActive or Variant == "Primary" then return end
+                TweenService:Create(BtnStroke, Library.TweenInfo, { Color = Library.Scheme.AccentColor, Transparency = 0 }):Play()
+            end)
+            TextBtn.MouseLeave:Connect(function()
+                if Variant == "Primary" then return end
+                TweenService:Create(BtnStroke, Library.TweenInfo, { Transparency = 0.3 }):Play()
+            end)
+
+            TextBtn.MouseButton1Down:Connect(function()
+                if not IsActive then return end
+                TweenService:Create(BtnScale, TweenInfo.new(0.08, Enum.EasingStyle.Quad), { Scale = 0.95 }):Play()
+            end)
+            local function ReleaseButton()
+                TweenService:Create(
+                    BtnScale,
+                    TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+                    { Scale = 1 }
+                ):Play()
+            end
+            TextBtn.MouseButton1Up:Connect(ReleaseButton)
+            TextBtn.MouseLeave:Connect(ReleaseButton)
 
             TextBtn.MouseButton1Click:Connect(function()
                 if not IsActive then return end
