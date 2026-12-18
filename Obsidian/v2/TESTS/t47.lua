@@ -24,6 +24,50 @@ end
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local Mouse = cloneref(LocalPlayer:GetMouse())
 
+--// Notify (InfinityX) \\--
+local LibNotify
+do
+    local Loaded, Result = pcall(function()
+        return loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/InfinityX/refs/heads/library/NotifyLib/source.lua"))()
+    end)
+
+    if Loaded and typeof(Result) == "table" then
+        LibNotify = Result
+
+        pcall(function()
+            LibNotify:AddTheme("InfinityX", {
+                Background = Color3.fromRGB(16, 15, 22),
+                BackgroundTransparency = 0,
+                StrokeColor = Color3.fromRGB(170, 140, 220),
+                StrokeTransparency = 0.78,
+                GlyphColor = Color3.fromRGB(14, 12, 20),
+                TitleColor = Color3.fromRGB(240, 235, 255),
+                TextColor = Color3.fromRGB(165, 158, 185),
+                Sheen = 0.04,
+                Tint = 0.1,
+                Palette = {
+                    Info = Color3.fromRGB(170, 140, 220),
+                    Success = Color3.fromRGB(120, 220, 160),
+                    Warning = Color3.fromRGB(240, 190, 90),
+                    Error = Color3.fromRGB(240, 100, 120),
+                    Loading = Color3.fromRGB(190, 160, 255),
+                    Custom = Color3.fromRGB(210, 180, 255),
+                },
+            })
+            LibNotify:SetTheme("InfinityX")
+            LibNotify:SetConfig({
+                CornerRadius = 10,
+                IconStyle = "Soft",
+                ProgressStyle = "Bar",
+                AnimationIn = "Slide",
+                Width = 300,
+                Duration = 5,
+                CloseButton = true,
+            })
+        end)
+    end
+end
+
 local Labels = {}
 local Buttons = {}
 local Toggles = {}
@@ -2285,6 +2329,11 @@ function Library:Unload()
     end
 
     Library.Unloaded = true
+    if LibNotify then
+        pcall(function()
+            LibNotify:Destroy()
+        end)
+    end
     ScreenGui:Destroy()
 
     getgenv().Library = nil
@@ -3404,7 +3453,7 @@ do
 
         local Holder = New("Frame", {
             BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 6 + MarginTop + MarginBottom),
+            Size = UDim2.new(1, 0, 0, (Text and 20 or 6) + MarginTop + MarginBottom),            
             Parent = Container,
         })
 
@@ -3422,14 +3471,13 @@ do
 
         if Text then
             
-            local BoldFont = Font.new(Library.Scheme.Font.Family, Enum.FontWeight.Bold)
+            local BoldFont = Font.fromEnum(Enum.Font.GothamBold)
 
             local TextLabel = New("TextLabel", {
-                AutomaticSize = Enum.AutomaticSize.X,
                 BackgroundTransparency = 1,
-                Size = UDim2.fromScale(1, 0),
+                Size = UDim2.fromScale(1, 1),
                 Text = string.upper(Text),
-                TextSize = 13,
+                TextSize = 16,
                 FontFace = BoldFont,
                 TextTransparency = AccentColor and 0 or 0.35,
                 TextXAlignment = Enum.TextXAlignment.Center,
@@ -3446,10 +3494,9 @@ do
                 Library.Registry[TextLabel].TextColor3 = "AccentColor"
             end
 
-            local X, _ = Library:GetTextBounds(string.upper(Text), BoldFont, TextLabel.TextSize, TextLabel.AbsoluteSize.X)
+            local X, _ = Library:GetTextBounds(string.upper(Text), BoldFont, TextLabel.TextSize, 1000)
             local SizeX = X // 2 + 12
 
-            
             local LeftLine = New("Frame", {
                 AnchorPoint = Vector2.new(0, 0.5),
                 BackgroundColor3 = AccentColor and Library.Scheme.AccentColor or "MainColor",
@@ -6737,6 +6784,84 @@ function Library:SetNotifySide(Side: string)
 end
 
 function Library:Notify(...)
+    if LibNotify then
+        local Info = select(1, ...)
+        local Raw = typeof(Info) == "table" and Info or {
+            Description = tostring(Info),
+            Duration = select(2, ...),
+            SoundId = select(3, ...),
+        }
+
+        local Time = Raw.Duration or Raw.Time or 5
+        local Steps = typeof(Raw.Steps) == "number" and Raw.Steps or nil
+        local Side = Library.NotifySide:lower() == "left" and "Left" or "Right"
+        local Place = Raw.Position
+        local Position = Side
+        if Place == "Bottom" then
+            Position = "Bottom " .. Side
+        elseif Place == "Center" then
+            Position = Side
+        else
+            Position = "Top " .. Side
+        end
+
+        local Icon = Raw.Icon or Raw.BigIcon
+        local Options = {
+            Title = Raw.Title ~= nil and tostring(Raw.Title) or tostring(Raw.Description or ""),
+            Content = Raw.Title ~= nil and tostring(Raw.Description or "") or "",
+            Type = Raw.Type,
+            Position = Position,
+            Color = Raw.IconColor,
+            Icon = IsValidCustomIcon(Icon) and Icon or nil,
+            Sound = Raw.SoundId,
+            Stack = Steps == nil,
+        }
+
+        if Steps then
+            Options.Value = 0
+            Options.Persistent = true
+        elseif Raw.Persist or typeof(Time) == "Instance" then
+            Options.Persistent = true
+        else
+            Options.Duration = Time
+        end
+
+        local Handle = LibNotify:Send(Options)
+        local Data = { Destroyed = false }
+
+        if typeof(Time) == "Instance" then
+            Time.Destroying:Once(function()
+                Data:Destroy()
+            end)
+        end
+
+        function Data:ChangeTitle(Text)
+            Handle.Update({ Title = tostring(Text) })
+        end
+
+        function Data:ChangeDescription(Text)
+            Handle.Update({ Content = tostring(Text) })
+        end
+
+        function Data:ChangeStep(NewStep)
+            if Steps then
+                Handle.Update({ Value = math.clamp((NewStep or 0) / Steps, 0, 1) })
+            end
+        end
+
+        function Data:Resize() end
+
+        function Data:Destroy()
+            if Data.Destroyed then
+                return
+            end
+            Data.Destroyed = true
+            Handle.Dismiss()
+        end
+
+        return Data
+    end
+
     local Data = {}
     local Info = select(1, ...)
 
@@ -11066,7 +11191,8 @@ function Library:CreateWindow(WindowInfo)
             Size = UDim2.new(1, 0, 0, 18),
             AutomaticSize = Enum.AutomaticSize.Y,
             Text = Info.Title,
-            TextSize = 18,
+            FontFace = Font.fromEnum(Enum.Font.GothamBold),
+            TextSize = 17,
             TextXAlignment = Enum.TextXAlignment.Left,
             LayoutOrder = 2,
             ZIndex = 9002,
@@ -11129,7 +11255,7 @@ function Library:CreateWindow(WindowInfo)
         
         local _Sep2 = New("Frame", {
             BackgroundColor3 = "OutlineColor",
-            BackgroundTransparency = 0,
+            BackgroundTransparency = 0.5,
             BorderSizePixel = 0,
             Size = UDim2.new(1, 0, 0, 1),
             LayoutOrder = 5,
@@ -11318,8 +11444,8 @@ function Library:CreateWindow(WindowInfo)
             local Variant = ButtonInfo.Variant or "Primary"
             
             if Variant == "Primary" then
-                BtnColor = "FontColor"
-                BtnOutline = "FontColor"
+                BtnColor = "AccentColor"
+                BtnOutline = "AccentColor"
             elseif Variant == "Secondary" then
                 BtnColor = "MainColor"
                 BtnOutline = "OutlineColor"
@@ -11341,7 +11467,13 @@ function Library:CreateWindow(WindowInfo)
                 ZIndex = 9002,
                 Parent = ButtonContainer,
             })
-            Library:AddOutline(TextBtn)
+            local BtnStroke = New("UIStroke", {
+                Color = BtnOutline,
+                Thickness = 1,
+                Transparency = Variant == "Primary" and 1 or 0.3,
+                Parent = TextBtn,
+            })
+            local BtnScale = New("UIScale", { Parent = TextBtn })
             table.insert(
                 Library.Corners,
                 New("UICorner", { 
@@ -11351,14 +11483,14 @@ function Library:CreateWindow(WindowInfo)
             )
 
             local _BtnPadding = New("UIPadding", {
-                PaddingLeft = UDim.new(0, 15),
-                PaddingRight = UDim.new(0, 15),
+                PaddingLeft = UDim.new(0, 18),
+                PaddingRight = UDim.new(0, 18),
                 Parent = TextBtn,
             })
 
             local TextColor = Library.Scheme.FontColor
             if Variant == "Primary" then
-                TextColor = Library.Scheme.BackgroundColor
+                TextColor = Library.Scheme.DarkColor
             elseif Variant == "Destructive" then
                 TextColor = Color3.new(1, 1, 1)
             end
@@ -11367,6 +11499,7 @@ function Library:CreateWindow(WindowInfo)
                 BackgroundTransparency = 1,
                 Size = UDim2.fromScale(1, 1),
                 Text = ButtonInfo.Title or ButtonIdx,
+                FontFace = Font.fromEnum(Enum.Font.GothamMedium),
                 TextColor3 = TextColor,
                 TextTransparency = WaitTime > 0 and 0.5 or 0,
                 TextSize = 14,
@@ -11374,9 +11507,9 @@ function Library:CreateWindow(WindowInfo)
                 Parent = TextBtn,
             })
             
-            local LabelX, _ = Library:GetTextBounds(BtnLabel.Text, Library.Scheme.Font, 14, 250)
-            ButtonContainer.Size = UDim2.fromOffset(LabelX + 30, 26)
-            TextBtn.Size = UDim2.fromOffset(LabelX + 30, 26)
+            local LabelX, _ = Library:GetTextBounds(BtnLabel.Text, Font.fromEnum(Enum.Font.GothamMedium), 14, 250)
+            ButtonContainer.Size = UDim2.fromOffset(LabelX + 36, 30)
+            TextBtn.Size = UDim2.fromOffset(LabelX + 36, 30)
 
             local ProgressBar
             if WaitTime > 0 then
@@ -11428,6 +11561,29 @@ function Library:CreateWindow(WindowInfo)
                     BackgroundColor3 = ActiveColor
                 }):Play()
             end)
+
+            TextBtn.MouseEnter:Connect(function()
+                if not IsActive or Variant == "Primary" then return end
+                TweenService:Create(BtnStroke, Library.TweenInfo, { Color = Library.Scheme.AccentColor, Transparency = 0 }):Play()
+            end)
+            TextBtn.MouseLeave:Connect(function()
+                if Variant == "Primary" then return end
+                TweenService:Create(BtnStroke, Library.TweenInfo, { Transparency = 0.3 }):Play()
+            end)
+
+            TextBtn.MouseButton1Down:Connect(function()
+                if not IsActive then return end
+                TweenService:Create(BtnScale, TweenInfo.new(0.08, Enum.EasingStyle.Quad), { Scale = 0.95 }):Play()
+            end)
+            local function ReleaseButton()
+                TweenService:Create(
+                    BtnScale,
+                    TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+                    { Scale = 1 }
+                ):Play()
+            end
+            TextBtn.MouseButton1Up:Connect(ReleaseButton)
+            TextBtn.MouseLeave:Connect(ReleaseButton)
 
             TextBtn.MouseButton1Click:Connect(function()
                 if not IsActive then return end
