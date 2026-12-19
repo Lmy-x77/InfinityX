@@ -1024,6 +1024,66 @@ local function AFK_GetExtraComputer(map, forPlayer2)
   return trigger
 end
 
+-- Player2 must wait until Player1 actually claims the extra computer on
+-- ComputerTrigger1. Player1 has its own HackCooldown before doing this, so an
+-- immediate lookup can otherwise return nil and send Player2 straight to the
+-- escape-wait state.
+local function AFK_WaitForPlayer1ExtraComputer(map)
+  if not map then
+    return nil
+  end
+
+  local lastStatusUpdate = 0
+
+  while AFK_FarmStats.IsActive
+    and AFK_Settings.HackExtraComputer
+    and AFK_IsInMatch()
+    and not AFK_IsBeast()
+    and AFK_GetMap() == map do
+
+    local trigger = AFK_GetExtraComputer(map, true)
+    if trigger then
+      return trigger
+    end
+
+    -- Do not wait forever after Player1 (or another survivor) has already
+    -- escaped; at that point there is no extra computer left to join.
+    local someoneEscaped = false
+    for _, player in ipairs(Players:GetPlayers()) do
+      if player ~= LocalPlayer then
+        local escaped = AFK_GetEscaped(player)
+        if escaped and escaped.Value then
+          someoneEscaped = true
+          break
+        end
+      end
+    end
+
+    if someoneEscaped then
+      return nil
+    end
+
+    if tick() - lastStatusUpdate >= 1 then
+      AFK_FarmStats.Status = "Waiting for Player1 extra computer..."
+      AFK_FarmStats.CurrentTarget = "Player1 / ComputerTrigger1"
+      AFK_UpdateStatsLabel()
+      lastStatusUpdate = tick()
+    end
+
+    task.wait(0.2)
+  end
+
+  return nil
+end
+
+local function AFK_GetExtraComputerForFarm(map, forPlayer2)
+  if forPlayer2 then
+    return AFK_WaitForPlayer1ExtraComputer(map)
+  end
+
+  return AFK_GetExtraComputer(map, false)
+end
+
 local function AFK_HackExtraComputer(targetTrigger, forPlayer2)
   if not AFK_FarmStats.IsActive then
     return false
@@ -1153,9 +1213,9 @@ local function AFK_HackComputers(forPlayer2)
     AFK_FarmStats.ComputersRemaining = currentComputers
     if currentComputers <= 0 then
       if (AFK_Settings.Priority == "Player1" or forPlayer2) and AFK_Settings.HackExtraComputer and AFK_IsInMatch() and not AFK_IsBeast() then
-        local extraComputer = AFK_GetExtraComputer(AFK_GetMap(), forPlayer2)
+        local extraComputer = AFK_GetExtraComputerForFarm(AFK_GetMap(), forPlayer2)
         if extraComputer then
-          AFK_FarmStats.Status = "Extra computer found!"
+          AFK_FarmStats.Status = forPlayer2 and "Joining Player1 extra computer..." or "Extra computer found!"
           AFK_FarmStats.CurrentTarget = "Extra Computer"
           AFK_UpdateStatsLabel()
           local extraCompleted = AFK_HackExtraComputer(extraComputer, forPlayer2)
@@ -1309,31 +1369,50 @@ local function AFK_HackComputers(forPlayer2)
 
     AFK_FarmStats.ComputersRemaining = latestComputers
 
-    if latestComputers <= 0 then if (AFK_Settings.Priority == "Player1" or forPlayer2) and AFK_Settings.HackExtraComputer and AFK_IsInMatch() and not AFK_IsBeast() then
-        local extraComputer = AFK_GetExtraComputer(AFK_GetMap(), forPlayer2)
+    if latestComputers <= 0 then
+      if (AFK_Settings.Priority == "Player1" or forPlayer2)
+        and AFK_Settings.HackExtraComputer
+        and AFK_IsInMatch()
+        and not AFK_IsBeast() then
+
+        local extraComputer
+
+        if forPlayer2 then
+          -- Player1 is responsible for starting the extra computer. Wait for
+          -- its slot 1 claim, then join the same table with slot 2 or 3.
+          extraComputer = AFK_GetExtraComputerForFarm(AFK_GetMap(), true)
+        else
+          extraComputer = AFK_GetExtraComputer(AFK_GetMap(), false)
+
+          if extraComputer then
+            AFK_FarmStats.Status = "Extra computer found! Waiting Cooldown..."
+            AFK_FarmStats.CurrentTarget = "Extra Computer"
+            AFK_UpdateStatsLabel()
+
+            task.wait(AFK_Settings.HackCooldown)
+
+            if not AFK_FarmStats.IsActive or AFK_IsBeast() or not AFK_IsInMatch() then
+              return
+            end
+
+            extraComputer = AFK_GetExtraComputer(AFK_GetMap(), false)
+          end
+        end
+
         if extraComputer then
-          AFK_FarmStats.Status = "Extra computer found! Waiting Cooldown..."
+          AFK_FarmStats.Status = forPlayer2 and "Joining Player1 extra computer..." or "Extra computer found!"
           AFK_FarmStats.CurrentTarget = "Extra Computer"
           AFK_UpdateStatsLabel()
 
-          task.wait(AFK_Settings.HackCooldown)
-
-          if not AFK_FarmStats.IsActive or AFK_IsBeast() or not AFK_IsInMatch() then
+          local extraCompleted = AFK_HackExtraComputer(extraComputer, forPlayer2)
+          if not extraCompleted then
             return
-          end
-
-          extraComputer = AFK_GetExtraComputer(AFK_GetMap(), forPlayer2)
-          if extraComputer then
-            local extraCompleted = AFK_HackExtraComputer(extraComputer, forPlayer2)
-            if not extraCompleted then
-              return
-            end
           end
         end
       end
 
       AFK_FarmStats.Status = "All computers hacked!"
-      AFK_FarmStats.CurrentTarget = "Exit Door"
+      AFK_FarmStats.CurrentTarget = forPlayer2 and "Waiting for Player1 exit door" or "Exit Door"
       AFK_UpdateStatsLabel()
       break
     end
