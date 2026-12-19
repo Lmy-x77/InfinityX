@@ -1,14 +1,20 @@
 local Services = setmetatable({}, {
   __index = function(self, name)
     local ok, service = pcall(function()
-      return cloneref(game:GetService(name))
+      local result = game:GetService(name)
+      if typeof(cloneref) == "function" then
+        result = cloneref(result)
+      end
+      return result
     end)
+
     if ok then
       rawset(self, name, service)
       return service
     end
   end,
 })
+
 local Players = Services.Players
 local TweenService = Services.TweenService
 local Lighting = Services.Lighting
@@ -19,16 +25,16 @@ local camera = workspace.CurrentCamera
 
 local CONFIG = {
   Word = "INFINITYX",
-  Subtitle = "VERSION 4.2A",
+  Eyebrow = "WELCOME TO",
+  Subtitle = "VERSION 4.2A  •  STABLE RELEASE",
+  Description = "Your experience is ready. Explore the hub and enjoy your session.",
+  Footer = "INDEPENDENT SOFTWARE  /  ROBLOX",
   Logo = "rbxassetid://92308401887821",
-  Messages = { "Preparing environment", "Loading components", "Almost ready" },
-  LineDuration = 0.55,
-  ExpandDuration = 0.72,
-  ProgressDuration = 3.2,
-  HoldDuration = 0.35,
   ParticleCount = 60,
   RepelRadius = 145,
   RepelStrength = 720,
+  IntroLineDuration = 0.55,
+  IntroExpandDuration = 0.72,
 }
 
 local C = {
@@ -46,20 +52,26 @@ local function create(class, props, children)
   local object = Instance.new(class)
   local parent = props.Parent
   props.Parent = nil
+
   for key, value in pairs(props) do
     object[key] = value
   end
+
   if children then
     for _, child in ipairs(children) do
       child.Parent = object
     end
   end
+
   object.Parent = parent
   return object
 end
 
 local function corner(parent, radius)
-  return create("UICorner", { CornerRadius = UDim.new(0, radius), Parent = parent })
+  return create("UICorner", {
+    CornerRadius = UDim.new(0, radius),
+    Parent = parent,
+  })
 end
 
 local function stroke(parent, color, thickness, transparency)
@@ -73,13 +85,13 @@ local function stroke(parent, color, thickness, transparency)
 end
 
 local function animate(object, duration, properties, style, direction)
-  local animation = TweenService:Create(object, TweenInfo.new(
+  local tween = TweenService:Create(object, TweenInfo.new(
     duration,
     style or Enum.EasingStyle.Quart,
     direction or Enum.EasingDirection.Out
   ), properties)
-  animation:Play()
-  return animation
+  tween:Play()
+  return tween
 end
 
 local function textLabel(props)
@@ -90,34 +102,44 @@ end
 
 local function getParent()
   local ok, result = pcall(function()
-    return gethui and gethui()
+    if typeof(gethui) == "function" then
+      return gethui()
+    end
   end)
+
   if ok and result then
     return result
   end
+
   return player:WaitForChild("PlayerGui")
 end
 
 local parentGui = getParent()
-for _, name in ipairs({ "InfinityXIntro", "InfinityXIntroBlur", "InfinityXIntroCC" }) do
+for _, name in ipairs({ "InfinityXWelcome", "InfinityXWelcomeBlur", "InfinityXWelcomeCC" }) do
   local old = parentGui:FindFirstChild(name) or Lighting:FindFirstChild(name)
   if old then
     old:Destroy()
   end
 end
 
-local blur = create("BlurEffect", { Name = "InfinityXIntroBlur", Size = 0, Parent = Lighting })
+local blur = create("BlurEffect", {
+  Name = "InfinityXWelcomeBlur",
+  Size = 0,
+  Parent = Lighting,
+})
+
 local colorCorrection = create("ColorCorrectionEffect", {
-  Name = "InfinityXIntroCC",
+  Name = "InfinityXWelcomeCC",
   Saturation = -0.04,
   Contrast = 0.03,
   TintColor = Color3.fromRGB(244, 240, 255),
   Parent = Lighting,
 })
+
 animate(blur, 0.75, { Size = 18 }, Enum.EasingStyle.Quint)
 
 local gui = create("ScreenGui", {
-  Name = "InfinityXIntro",
+  Name = "InfinityXWelcome",
   IgnoreGuiInset = true,
   ResetOnSpawn = false,
   DisplayOrder = 1000,
@@ -143,15 +165,6 @@ local gridLayer = create("Frame", {
   ZIndex = 2,
   Parent = background,
 })
-create("UIGradient", {
-  Rotation = 90,
-  Transparency = NumberSequence.new({
-    NumberSequenceKeypoint.new(0, 0.94),
-    NumberSequenceKeypoint.new(0.5, 0.78),
-    NumberSequenceKeypoint.new(1, 0.94),
-  }),
-  Parent = gridLayer,
-})
 
 for x = 0.1, 0.9, 0.1 do
   create("Frame", {
@@ -163,6 +176,7 @@ for x = 0.1, 0.9, 0.1 do
     Parent = gridLayer,
   })
 end
+
 for y = 0.12, 0.88, 0.12 do
   create("Frame", {
     Position = UDim2.fromScale(0, y),
@@ -186,6 +200,7 @@ for _, yScale in ipairs({ 0.24, 0.76 }) do
     ZIndex = 2,
     Parent = background,
   })
+
   create("UIGradient", {
     Transparency = NumberSequence.new({
       NumberSequenceKeypoint.new(0, 1),
@@ -194,10 +209,11 @@ for _, yScale in ipairs({ 0.24, 0.76 }) do
     }),
     Parent = bar,
   })
+
   table.insert(bgLines, bar)
 end
 
--- Rastreamento de ponteiros (mouse + toques no mobile)
+-- Tracks active touch points so the ambient particles react on mobile too.
 local activeTouches = {}
 local touchBeganConn = UserInputService.TouchStarted:Connect(function(input)
   activeTouches[input] = Vector2.new(input.Position.X, input.Position.Y)
@@ -212,32 +228,35 @@ end)
 local function getPointerPositions()
   local pointers = {}
   local hasTouch = false
-  for _, pos in pairs(activeTouches) do
+
+  for _, position in pairs(activeTouches) do
     hasTouch = true
-    table.insert(pointers, pos)
+    table.insert(pointers, position)
   end
-  if not hasTouch then
-    local mouseLoc = UserInputService:GetMouseLocation()
-    table.insert(pointers, Vector2.new(mouseLoc.X, mouseLoc.Y))
+
+  if not hasTouch and not UserInputService.TouchEnabled then
+    local mousePosition = UserInputService:GetMouseLocation()
+    table.insert(pointers, Vector2.new(mousePosition.X, mousePosition.Y))
   end
+
   return pointers
 end
 
 local active = true
+local closing = false
 local interactiveItems = {}
 
 local function getViewport()
   return camera and camera.ViewportSize or Vector2.new(800, 600)
 end
 
--- Partículas flutuantes visíveis e interativas com mouse/toque
 local function makeParticle()
-  local vp = getViewport()
+  local viewport = getViewport()
   local streak = math.random() < 0.2
   local width = streak and math.random(22, 54) or math.random(3, 5)
   local height = streak and 1.5 or width
-  local baseX = math.random(4, 96) / 100 * vp.X
-  local baseY = math.random(6, 94) / 100 * vp.Y
+  local baseX = math.random(4, 96) / 100 * viewport.X
+  local baseY = math.random(6, 94) / 100 * viewport.Y
   local visibleAlpha = streak and 0.45 or 0.28
 
   local particle = create("Frame", {
@@ -251,6 +270,7 @@ local function makeParticle()
     ZIndex = 3,
     Parent = background,
   })
+
   if not streak then
     corner(particle, width)
   else
@@ -275,16 +295,18 @@ local function makeParticle()
     driftSpeed = math.random(8, 16),
     gui = particle,
   }
-  table.insert(interactiveItems, item)
 
-  animate(particle, 0.65, { BackgroundTransparency = 1 - visibleAlpha }, Enum.EasingStyle.Sine)
+  table.insert(interactiveItems, item)
+  animate(particle, 0.65, {
+    BackgroundTransparency = 1 - visibleAlpha,
+  }, Enum.EasingStyle.Sine)
 
   task.spawn(function()
     task.wait(math.random() * 1.5)
     while active and particle.Parent do
-      local v = getViewport()
-      item.baseX = math.random(5, 95) / 100 * v.X
-      item.baseY = math.random(8, 92) / 100 * v.Y
+      local currentViewport = getViewport()
+      item.baseX = math.random(5, 95) / 100 * currentViewport.X
+      item.baseY = math.random(8, 92) / 100 * currentViewport.Y
       task.wait(math.random(35, 65) / 10)
     end
   end)
@@ -296,14 +318,14 @@ for _ = 1, CONFIG.ParticleCount do
   makeParticle()
 end
 
--- Estrelas caindo interativas
 local function spawnShootingStar()
   if not active or not background.Parent then
     return
   end
-  local vp = getViewport()
-  local startX = math.random(10, 88) / 100 * vp.X
-  local startY = math.random(-30, 25) / 100 * vp.Y
+
+  local viewport = getViewport()
+  local startX = math.random(10, 88) / 100 * viewport.X
+  local startY = math.random(-30, 25) / 100 * viewport.Y
   local angle = math.rad(math.random(30, 52))
   local speed = math.random(540, 780)
   local vx = math.cos(angle) * speed
@@ -331,6 +353,7 @@ local function spawnShootingStar()
     Parent = starHolder,
   })
   corner(tail, 2)
+
   create("UIGradient", {
     Transparency = NumberSequence.new({
       NumberSequenceKeypoint.new(0, 1),
@@ -352,7 +375,7 @@ local function spawnShootingStar()
   })
   corner(head, 999)
 
-  local starItem = {
+  table.insert(interactiveItems, {
     x = startX,
     y = startY,
     vx = vx,
@@ -361,8 +384,7 @@ local function spawnShootingStar()
     gui = starHolder,
     tail = tail,
     head = head,
-  }
-  table.insert(interactiveItems, starItem)
+  })
 
   task.delay(1.3, function()
     if starHolder.Parent then
@@ -384,21 +406,22 @@ task.spawn(function()
   end
 end)
 
--- Física de repulsão (mouse e toque)
 local physicsConnection
 physicsConnection = RunService.RenderStepped:Connect(function(dt)
   if not gui.Parent then
     physicsConnection:Disconnect()
     return
   end
+
   local clampedDt = math.min(dt, 0.05)
   local pointers = getPointerPositions()
   local now = os.clock()
 
-  for i = #interactiveItems, 1, -1 do
-    local item = interactiveItems[i]
+  for index = #interactiveItems, 1, -1 do
+    local item = interactiveItems[index]
+
     if not item.gui or not item.gui.Parent then
-      table.remove(interactiveItems, i)
+      table.remove(interactiveItems, index)
     else
       if item.isStar then
         item.x += item.vx * clampedDt
@@ -411,38 +434,37 @@ physicsConnection = RunService.RenderStepped:Connect(function(dt)
         item.vy += (targetY - item.y) * 2.5 * clampedDt
       end
 
-      for _, p in ipairs(pointers) do
-        local dx = item.x - p.X
-        local dy = item.y - p.Y
-        local dist = math.sqrt(dx * dx + dy * dy)
-        if dist > 0.001 and dist < CONFIG.RepelRadius then
-          local factor = (1 - dist / CONFIG.RepelRadius)
+      for _, pointer in ipairs(pointers) do
+        local dx = item.x - pointer.X
+        local dy = item.y - pointer.Y
+        local distance = math.sqrt(dx * dx + dy * dy)
+
+        if distance > 0.001 and distance < CONFIG.RepelRadius then
+          local factor = 1 - distance / CONFIG.RepelRadius
           local push = factor * factor * CONFIG.RepelStrength
-          local nx = dx / dist
-          local ny = dy / dist
-          item.vx += nx * push * clampedDt * 14
-          item.vy += ny * push * clampedDt * 14
+          item.vx += (dx / distance) * push * clampedDt * 14
+          item.vy += (dy / distance) * push * clampedDt * 14
         end
       end
 
       item.x += item.vx * clampedDt
       item.y += item.vy * clampedDt
+
       local damping = item.isStar and math.exp(-2.4 * clampedDt) or math.exp(-4.6 * clampedDt)
       item.vx *= damping
       item.vy *= damping
-
       item.gui.Position = UDim2.fromOffset(item.x, item.y)
     end
   end
 end)
 
 local frame = create("Frame", {
-  Name = "IntroContent",
+  Name = "WelcomeContent",
   AnchorPoint = Vector2.new(0.5, 0.5),
   Position = UDim2.fromScale(0.5, 0.5),
   Size = UDim2.fromOffset(0, 3),
   BackgroundColor3 = C.Background,
-  BackgroundTransparency = 0.25,
+  BackgroundTransparency = 0.22,
   ClipsDescendants = true,
   BorderSizePixel = 0,
   ZIndex = 5,
@@ -451,14 +473,19 @@ local frame = create("Frame", {
 corner(frame, 18)
 local frameStroke = stroke(frame, C.Accent, 1.2, 0.2)
 
-local contentScale = create("UIScale", { Scale = 1, Parent = frame })
+local contentScale = create("UIScale", {
+  Scale = 1,
+  Parent = frame,
+})
+
 local function updateScale()
   local viewport = getViewport()
   local fitX = (viewport.X * 0.9) / 560
-  local fitY = (viewport.Y * 0.72) / 280
+  local fitY = (viewport.Y * 0.72) / 320
   local minScale = viewport.X < 640 and 0.46 or 0.62
   contentScale.Scale = math.clamp(math.min(fitX, fitY, 1.05), minScale, 1.05)
 end
+
 updateScale()
 
 local scaleConnection
@@ -469,11 +496,12 @@ end
 local inner = create("Frame", {
   AnchorPoint = Vector2.new(0.5, 0.5),
   Position = UDim2.fromScale(0.5, 0.5),
-  Size = UDim2.fromOffset(560, 280),
+  Size = UDim2.fromOffset(560, 320),
   BackgroundTransparency = 1,
   ZIndex = 6,
   Parent = frame,
 })
+
 create("UIPadding", {
   PaddingLeft = UDim.new(0, 18),
   PaddingRight = UDim.new(0, 18),
@@ -483,10 +511,10 @@ create("UIPadding", {
 })
 
 local topLabel = textLabel({
-  Position = UDim2.fromOffset(2, 6),
+  Position = UDim2.fromOffset(2, 8),
   Size = UDim2.new(1, 0, 0, 15),
   Font = Enum.Font.GothamMedium,
-  Text = "INDEPENDENT SOFTWARE  /  ROBLOX",
+  Text = CONFIG.Footer,
   TextSize = 10,
   TextColor3 = C.Muted,
   TextTransparency = 1,
@@ -495,7 +523,7 @@ local topLabel = textLabel({
   Parent = inner,
 })
 
-local logoCenter = UDim2.fromOffset(56, 98)
+local logoCenter = UDim2.fromOffset(70, 137)
 
 local logoSphere = create("Frame", {
   AnchorPoint = Vector2.new(0.5, 0.5),
@@ -533,6 +561,7 @@ local logoOrbit = create("Frame", {
 })
 corner(logoOrbit, 999)
 local orbitStroke = stroke(logoOrbit, C.Accent, 1.15, 1)
+
 create("UIGradient", {
   Rotation = 0,
   Transparency = NumberSequence.new({
@@ -555,11 +584,14 @@ local logoImage = create("ImageLabel", {
   ZIndex = 9,
   Parent = inner,
 })
-local logoScale = create("UIScale", { Scale = 0.72, Parent = logoImage })
+local logoScale = create("UIScale", {
+  Scale = 0.72,
+  Parent = logoImage,
+})
 
 local verticalLine = create("Frame", {
-  Position = UDim2.fromOffset(137, 51),
-  Size = UDim2.fromOffset(1, 94),
+  Position = UDim2.fromOffset(151, 76),
+  Size = UDim2.fromOffset(1, 122),
   BackgroundColor3 = C.Line,
   BackgroundTransparency = 1,
   BorderSizePixel = 0,
@@ -568,10 +600,10 @@ local verticalLine = create("Frame", {
 })
 
 local eyebrow = textLabel({
-  Position = UDim2.fromOffset(162, 44),
-  Size = UDim2.new(1, -162, 0, 18),
+  Position = UDim2.fromOffset(176, 74),
+  Size = UDim2.new(1, -176, 0, 18),
   Font = Enum.Font.GothamMedium,
-  Text = "INFINITYX  /  CLIENT",
+  Text = CONFIG.Eyebrow,
   TextSize = 11,
   TextColor3 = C.Accent,
   TextTransparency = 1,
@@ -581,8 +613,8 @@ local eyebrow = textLabel({
 })
 
 local word = textLabel({
-  Position = UDim2.fromOffset(158, 62),
-  Size = UDim2.new(1, -158, 0, 54),
+  Position = UDim2.fromOffset(172, 94),
+  Size = UDim2.new(1, -172, 0, 54),
   Font = Enum.Font.GothamBold,
   Text = CONFIG.Word,
   TextSize = 43,
@@ -592,18 +624,22 @@ local word = textLabel({
   ZIndex = 8,
   Parent = inner,
 })
+
 create("UIGradient", {
   Rotation = 0,
-  Color = ColorSequence.new(Color3.fromRGB(252, 250, 255), Color3.fromRGB(190, 176, 224)),
+  Color = ColorSequence.new(
+    Color3.fromRGB(252, 250, 255),
+    Color3.fromRGB(190, 176, 224)
+  ),
   Parent = word,
 })
 
 local subtitle = textLabel({
-  Position = UDim2.fromOffset(161, 112),
-  Size = UDim2.new(1, -161, 0, 20),
+  Position = UDim2.fromOffset(175, 145),
+  Size = UDim2.new(1, -175, 0, 20),
   Font = Enum.Font.Gotham,
-  Text = CONFIG.Subtitle .. "   •   STABLE RELEASE",
-  TextSize = 11,
+  Text = CONFIG.Subtitle,
+  TextSize = 10,
   TextColor3 = C.Muted,
   TextTransparency = 1,
   TextXAlignment = Enum.TextXAlignment.Left,
@@ -611,8 +647,23 @@ local subtitle = textLabel({
   Parent = inner,
 })
 
+local description = textLabel({
+  Position = UDim2.fromOffset(175, 174),
+  Size = UDim2.new(1, -184, 0, 38),
+  Font = Enum.Font.Gotham,
+  Text = CONFIG.Description,
+  TextSize = 11,
+  TextColor3 = C.Muted,
+  TextTransparency = 1,
+  TextWrapped = true,
+  TextXAlignment = Enum.TextXAlignment.Left,
+  TextYAlignment = Enum.TextYAlignment.Top,
+  ZIndex = 8,
+  Parent = inner,
+})
+
 local divider = create("Frame", {
-  Position = UDim2.fromOffset(0, 181),
+  Position = UDim2.fromOffset(0, 222),
   Size = UDim2.new(1, 0, 0, 1),
   BackgroundColor3 = C.Line,
   BackgroundTransparency = 1,
@@ -621,77 +672,11 @@ local divider = create("Frame", {
   Parent = inner,
 })
 
-local status = textLabel({
-  Position = UDim2.fromOffset(0, 199),
-  Size = UDim2.new(1, -100, 0, 18),
+local footerHint = textLabel({
+  Position = UDim2.fromOffset(0, 246),
+  Size = UDim2.new(1, -180, 0, 18),
   Font = Enum.Font.Gotham,
-  Text = CONFIG.Messages[1],
-  TextSize = 11,
-  TextColor3 = C.Muted,
-  TextTransparency = 1,
-  TextXAlignment = Enum.TextXAlignment.Left,
-  ZIndex = 8,
-  Parent = inner,
-})
-
-local percent = textLabel({
-  AnchorPoint = Vector2.new(1, 0),
-  Position = UDim2.new(1, 0, 0, 199),
-  Size = UDim2.fromOffset(70, 18),
-  Font = Enum.Font.GothamMedium,
-  Text = "0%",
-  TextSize = 11,
-  TextColor3 = C.Text,
-  TextTransparency = 1,
-  TextXAlignment = Enum.TextXAlignment.Right,
-  ZIndex = 8,
-  Parent = inner,
-})
-
-local track = create("Frame", {
-  Position = UDim2.fromOffset(0, 226),
-  Size = UDim2.new(1, 0, 0, 4),
-  BackgroundColor3 = Color3.fromRGB(37, 35, 47),
-  BackgroundTransparency = 1,
-  BorderSizePixel = 0,
-  ZIndex = 8,
-  Parent = inner,
-})
-corner(track, 2)
-
-local fill = create("Frame", {
-  AnchorPoint = Vector2.new(0, 0.5),
-  Position = UDim2.new(0, 0, 0.5, 0),
-  Size = UDim2.new(0, 0, 1, 0),
-  BackgroundColor3 = C.Accent,
-  BorderSizePixel = 0,
-  ZIndex = 9,
-  Parent = track,
-})
-corner(fill, 2)
-create("UIGradient", {
-  Color = ColorSequence.new(Color3.fromRGB(210, 194, 255), C.AccentSoft),
-  Parent = fill,
-})
-
-local tipDot = create("Frame", {
-  AnchorPoint = Vector2.new(0.5, 0.5),
-  Position = UDim2.new(0, 0, 0.5, 0),
-  Size = UDim2.fromOffset(10, 10),
-  BackgroundColor3 = C.White,
-  BackgroundTransparency = 1,
-  BorderSizePixel = 0,
-  ZIndex = 10,
-  Parent = track,
-})
-corner(tipDot, 999)
-local tipStroke = stroke(tipDot, C.Accent, 2, 1)
-
-local footer = textLabel({
-  Position = UDim2.fromOffset(0, 248),
-  Size = UDim2.new(1, 0, 0, 16),
-  Font = Enum.Font.Gotham,
-  Text = "INITIALIZING  •  PLEASE WAIT",
+  Text = "A BETTER EXPERIENCE STARTS HERE",
   TextSize = 9,
   TextColor3 = Color3.fromRGB(128, 123, 151),
   TextTransparency = 1,
@@ -700,26 +685,203 @@ local footer = textLabel({
   Parent = inner,
 })
 
-animate(background, 0.5, { BackgroundTransparency = 0.88 }, Enum.EasingStyle.Quad)
-for _, bar in ipairs(bgLines) do
-  animate(bar, 0.75, { Size = UDim2.new(0.58, 0, 0, 1) }, Enum.EasingStyle.Quint)
+local continueButton = create("TextButton", {
+  Name = "GetStartedButton",
+  AnchorPoint = Vector2.new(1, 0),
+  Position = UDim2.new(1, 0, 0, 240),
+  Size = UDim2.fromOffset(164, 42),
+  BackgroundColor3 = C.AccentSoft,
+  BackgroundTransparency = 1,
+  BorderSizePixel = 0,
+  AutoButtonColor = false,
+  Text = "GET STARTED",
+  TextColor3 = C.White,
+  TextTransparency = 1,
+  TextSize = 10,
+  Font = Enum.Font.GothamBold,
+  ZIndex = 9,
+  Parent = inner,
+})
+corner(continueButton, 9)
+local buttonStroke = stroke(continueButton, C.Accent, 1, 1)
+
+create("UIGradient", {
+  Rotation = 0,
+  Color = ColorSequence.new(
+    Color3.fromRGB(170, 139, 235),
+    Color3.fromRGB(112, 84, 177)
+  ),
+  Parent = continueButton,
+})
+
+local buttonScale = create("UIScale", {
+  Scale = 0.94,
+  Parent = continueButton,
+})
+
+local buttonArrow = textLabel({
+  AnchorPoint = Vector2.new(1, 0.5),
+  Position = UDim2.new(1, -13, 0.5, 0),
+  Size = UDim2.fromOffset(15, 18),
+  Font = Enum.Font.GothamBold,
+  Text = "›",
+  TextSize = 19,
+  TextColor3 = C.White,
+  TextTransparency = 1,
+  TextXAlignment = Enum.TextXAlignment.Center,
+  ZIndex = 10,
+  Parent = continueButton,
+})
+
+local function disconnect(connection)
+  if connection then
+    connection:Disconnect()
+  end
 end
 
-local lineTween = animate(frame, CONFIG.LineDuration, {
+local inputConn
+
+local function dismiss()
+  if closing then
+    return
+  end
+
+  closing = true
+  active = false
+  disconnect(inputConn)
+  continueButton.Active = false
+  continueButton.AutoButtonColor = false
+
+  disconnect(physicsConnection)
+  disconnect(touchBeganConn)
+  disconnect(touchMovedConn)
+  disconnect(touchEndedConn)
+  disconnect(scaleConnection)
+
+  animate(frame, 0.42, {
+    Position = UDim2.new(0.5, 0, 0.48, 0),
+    BackgroundTransparency = 1,
+  }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+  animate(frameStroke, 0.35, { Transparency = 1 })
+  animate(sphereStroke, 0.35, { Transparency = 1 })
+  animate(pulseStroke, 0.35, { Transparency = 1 })
+  animate(orbitStroke, 0.35, { Transparency = 1 })
+  animate(buttonStroke, 0.3, { Transparency = 1 })
+  animate(logoImage, 0.35, { ImageTransparency = 1 })
+  animate(blur, 0.5, { Size = 0 }, Enum.EasingStyle.Quad)
+  animate(colorCorrection, 0.5, {
+    Saturation = 0,
+    Contrast = 0,
+    TintColor = Color3.new(1, 1, 1),
+  }, Enum.EasingStyle.Quad)
+  animate(background, 0.5, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
+
+  for _, object in ipairs({
+    topLabel,
+    eyebrow,
+    word,
+    subtitle,
+    description,
+    footerHint,
+    continueButton,
+    buttonArrow,
+  }) do
+    local property = object:IsA("TextButton") and "TextTransparency" or "TextTransparency"
+    animate(object, 0.32, { [property] = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+  end
+
+  animate(continueButton, 0.32, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+  animate(divider, 0.32, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+  animate(verticalLine, 0.32, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+  animate(logoSphere, 0.32, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+
+  for _, bar in ipairs(bgLines) do
+    animate(bar, 0.32, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+  end
+
+  for _, item in ipairs(interactiveItems) do
+    if item.gui and item.gui.Parent then
+      if item.isStar then
+        animate(item.tail, 0.25, { BackgroundTransparency = 1 })
+        animate(item.head, 0.25, { BackgroundTransparency = 1 })
+      else
+        animate(item.gui, 0.25, { BackgroundTransparency = 1 })
+      end
+    end
+  end
+
+  task.wait(0.55)
+
+  if blur.Parent then
+    blur:Destroy()
+  end
+  if colorCorrection.Parent then
+    colorCorrection:Destroy()
+  end
+  if gui.Parent then
+    gui:Destroy()
+  end
+end
+
+continueButton.Activated:Connect(dismiss)
+continueButton.MouseEnter:Connect(function()
+  if not closing then
+    animate(buttonScale, 0.18, { Scale = 1.03 }, Enum.EasingStyle.Quad)
+    animate(continueButton, 0.18, { BackgroundColor3 = C.Accent }, Enum.EasingStyle.Quad)
+    animate(buttonArrow, 0.18, { Position = UDim2.new(1, -10, 0.5, 0) }, Enum.EasingStyle.Quad)
+  end
+end)
+continueButton.MouseLeave:Connect(function()
+  if not closing then
+    animate(buttonScale, 0.18, { Scale = 1 }, Enum.EasingStyle.Quad)
+    animate(continueButton, 0.18, { BackgroundColor3 = C.AccentSoft }, Enum.EasingStyle.Quad)
+    animate(buttonArrow, 0.18, { Position = UDim2.new(1, -13, 0.5, 0) }, Enum.EasingStyle.Quad)
+  end
+end)
+
+inputConn = UserInputService.InputBegan:Connect(function(input, processed)
+  if processed or closing then
+    return
+  end
+
+  if input.KeyCode == Enum.KeyCode.Return or input.KeyCode == Enum.KeyCode.Space then
+    dismiss()
+  end
+end)
+
+
+-- Intro animation: the panel opens, then the welcome content fades in.
+animate(background, 0.5, { BackgroundTransparency = 0.08 }, Enum.EasingStyle.Quad)
+
+for _, bar in ipairs(bgLines) do
+  animate(bar, 0.75, {
+    Size = UDim2.new(0.58, 0, 0, 1),
+  }, Enum.EasingStyle.Quint)
+end
+
+local lineTween = animate(frame, CONFIG.IntroLineDuration, {
   Size = UDim2.fromOffset(560, 3),
 }, Enum.EasingStyle.Quint)
 lineTween.Completed:Wait()
 
-local expandTween = animate(frame, CONFIG.ExpandDuration, {
-  Size = UDim2.fromOffset(560, 280),
-  BackgroundTransparency = 0.22,
+if closing then
+  return
+end
+
+local expandTween = animate(frame, CONFIG.IntroExpandDuration, {
+  Size = UDim2.fromOffset(560, 320),
+  BackgroundTransparency = 0.18,
 }, Enum.EasingStyle.Quint)
-animate(frameStroke, CONFIG.ExpandDuration, {
+animate(frameStroke, CONFIG.IntroExpandDuration, {
   Color = C.Line,
   Transparency = 0.35,
 }, Enum.EasingStyle.Quint)
 expandTween.Completed:Wait()
 frame.ClipsDescendants = false
+
+if closing then
+  return
+end
 
 animate(topLabel, 0.45, { TextTransparency = 0 })
 animate(logoSphere, 0.7, { BackgroundTransparency = 0.84 }, Enum.EasingStyle.Sine)
@@ -729,14 +891,19 @@ animate(logoImage, 0.7, { ImageTransparency = 0 }, Enum.EasingStyle.Quart)
 animate(logoScale, 0.75, { Scale = 1 }, Enum.EasingStyle.Back)
 animate(verticalLine, 0.55, { BackgroundTransparency = 0.35 })
 
+-- Gentle logo pulse.
 task.spawn(function()
   while active and logoPulseRing.Parent do
     logoPulseRing.Size = UDim2.fromOffset(96, 96)
     pulseStroke.Transparency = 0.35
+
     local wave = animate(logoPulseRing, 1.45, {
       Size = UDim2.fromOffset(146, 146),
     }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-    animate(pulseStroke, 1.45, { Transparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    animate(pulseStroke, 1.45, {
+      Transparency = 1,
+    }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
     wave.Completed:Wait()
     task.wait(0.2)
   end
@@ -745,168 +912,38 @@ end)
 local orbitConnection
 orbitConnection = RunService.RenderStepped:Connect(function(dt)
   if not active or not logoOrbit.Parent then
-    if orbitConnection then
-      orbitConnection:Disconnect()
-    end
+    disconnect(orbitConnection)
     return
   end
+
   logoOrbit.Rotation = (logoOrbit.Rotation + dt * 42) % 360
 end)
 
+-- If the user closes the intro before this point, do not continue animating it.
 task.wait(0.14)
+if closing then
+  return
+end
+
 animate(eyebrow, 0.5, { TextTransparency = 0 })
-animate(word, 0.65, { TextTransparency = 0, Position = UDim2.fromOffset(158, 62) }, Enum.EasingStyle.Quart)
+animate(word, 0.65, {
+  TextTransparency = 0,
+  Position = UDim2.fromOffset(172, 94),
+}, Enum.EasingStyle.Quart)
 animate(subtitle, 0.65, { TextTransparency = 0 })
 
 task.wait(0.32)
+if closing then
+  return
+end
+
 animate(divider, 0.5, { BackgroundTransparency = 0.55 })
-animate(status, 0.35, { TextTransparency = 0 })
-animate(percent, 0.35, { TextTransparency = 0 })
-animate(track, 0.4, { BackgroundTransparency = 0 })
-animate(tipDot, 0.35, { BackgroundTransparency = 0 })
-animate(tipStroke, 0.35, { Transparency = 0.1 })
-animate(footer, 0.4, { TextTransparency = 0 })
-
--- Parâmetros aleatórios suaves (sem teleporte entre trechos)
-local phase1 = math.random() * math.pi * 2
-local phase2 = math.random() * math.pi * 2
-local waveAmp = math.random(32, 48) / 1000
-local freq1 = math.random(13, 18)
-local freq2 = math.random(7, 11)
-
--- Integra uma taxa suave que oscila de forma irregular no começo/meio
--- e se aproxima de 1.0 sem oscilações perto do final (t -> 1)
-local smoothAlpha = 0
-local lastClock = os.clock()
-
-local function getSmoothStepRate(t)
-  -- Vai a 0 suavemente entre t = 0.78 e t = 0.96 para eliminar degraus no final
-  local fadeOut = 1 - math.clamp((t - 0.78) / 0.18, 0, 1)
-  local smoothFade = fadeOut * fadeOut * (3 - 2 * fadeOut)
-  local wave = math.sin(t * freq1 + phase1) * 0.65 + math.sin(t * freq2 + phase2) * 0.35
-  return math.max(0.28, 1 + wave * waveAmp * 18 * smoothFade)
-end
-
-local progressStart = lastClock
-local messageIndex = 1
-local lastMessage = 0
-local progressConnection
-progressConnection = RunService.RenderStepped:Connect(function()
-  if not gui.Parent then
-    progressConnection:Disconnect()
-    return
-  end
-  local now = os.clock()
-  local dt = math.min(now - lastClock, 0.05)
-  lastClock = now
-
-  local elapsed = now - progressStart
-  local rawAlpha = math.clamp(elapsed / CONFIG.ProgressDuration, 0, 1)
-  local remainingTime = math.max(CONFIG.ProgressDuration - elapsed, 0.0001)
-
-  if rawAlpha >= 1 then
-    smoothAlpha = 1
-  else
-    local rate = getSmoothStepRate(rawAlpha)
-    local stepDelta = (dt / CONFIG.ProgressDuration) * rate
-    smoothAlpha = math.min(1, smoothAlpha + stepDelta)
-    -- Garante que nunca atrase além do tempo restante para chegar a 1.0 suavemente
-    local minNeeded = (1 - smoothAlpha) * (dt / remainingTime)
-    if stepDelta < minNeeded then
-      smoothAlpha = math.min(1, smoothAlpha + minNeeded)
-    end
-  end
-
-  fill.Position = UDim2.new(0, 0, 0.5, 0)
-  fill.Size = UDim2.new(smoothAlpha, 0, 1, 0)
-  tipDot.Position = UDim2.new(smoothAlpha, 0, 0.5, 0)
-  tipDot.Size = UDim2.fromOffset(10, 10)
-
-  percent.Text = tostring(math.floor(smoothAlpha * 100 + 0.5)) .. "%"
-  local nextIndex = math.min(#CONFIG.Messages, math.floor(smoothAlpha * #CONFIG.Messages) + 1)
-  if nextIndex ~= messageIndex and now - lastMessage > 0.25 then
-    messageIndex = nextIndex
-    lastMessage = now
-    animate(status, 0.12, { TextTransparency = 1 })
-    task.delay(0.13, function()
-      if status.Parent then
-        status.Text = CONFIG.Messages[messageIndex]
-        animate(status, 0.2, { TextTransparency = 0 })
-      end
-    end)
-  end
-end)
-
-task.wait(CONFIG.ProgressDuration + CONFIG.HoldDuration)
-if progressConnection then
-  progressConnection:Disconnect()
-end
-if orbitConnection then
-  orbitConnection:Disconnect()
-end
-
-active = false
-
-animate(frame, 0.45, { Position = UDim2.new(0.5, 0, 0.48, 0) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-animate(frameStroke, 0.35, { Transparency = 1 })
-animate(sphereStroke, 0.35, { Transparency = 1 })
-animate(pulseStroke, 0.35, { Transparency = 1 })
-animate(orbitStroke, 0.35, { Transparency = 1 })
-animate(tipStroke, 0.3, { Transparency = 1 })
-animate(tipDot, 0.3, { BackgroundTransparency = 1 })
-for _, object in ipairs({ topLabel, eyebrow, word, subtitle, status, percent, footer }) do
-  animate(object, 0.35, { TextTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-end
-for _, object in ipairs({ frame, logoSphere, logoPulseRing, logoOrbit, verticalLine, divider, track, fill }) do
-  if object:IsA("Frame") then
-    animate(object, 0.4, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-  end
-end
-for _, bar in ipairs(bgLines) do
-  animate(bar, 0.35, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-end
-for _, line in ipairs(gridLayer:GetChildren()) do
-  if line:IsA("Frame") then
-    animate(line, 0.35, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-  end
-end
-for _, item in ipairs(interactiveItems) do
-  if item.gui and item.gui.Parent then
-    if item.isStar then
-      animate(item.tail, 0.3, { BackgroundTransparency = 1 })
-      animate(item.head, 0.3, { BackgroundTransparency = 1 })
-    else
-      animate(item.gui, 0.3, { BackgroundTransparency = 1 })
-    end
-  end
-end
-animate(logoImage, 0.35, { ImageTransparency = 1 })
-animate(blur, 0.55, { Size = 0 }, Enum.EasingStyle.Quad)
-animate(colorCorrection, 0.55, { Saturation = 0, Contrast = 0, TintColor = Color3.new(1, 1, 1) }, Enum.EasingStyle.Quad)
-animate(background, 0.55, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
-
-task.wait(0.6)
-if physicsConnection then
-  physicsConnection:Disconnect()
-end
-if touchBeganConn then
-  touchBeganConn:Disconnect()
-end
-if touchMovedConn then
-  touchMovedConn:Disconnect()
-end
-if touchEndedConn then
-  touchEndedConn:Disconnect()
-end
-if scaleConnection then
-  scaleConnection:Disconnect()
-end
-if blur.Parent then
-  blur:Destroy()
-end
-if colorCorrection.Parent then
-  colorCorrection:Destroy()
-end
-if gui.Parent then
-  gui:Destroy()
-end
+animate(description, 0.5, { TextTransparency = 0 })
+animate(footerHint, 0.45, { TextTransparency = 0 })
+animate(continueButton, 0.45, {
+  BackgroundTransparency = 0,
+  TextTransparency = 0,
+}, Enum.EasingStyle.Back)
+animate(buttonStroke, 0.45, { Transparency = 0.25 })
+animate(buttonArrow, 0.45, { TextTransparency = 0 })
+animate(buttonScale, 0.5, { Scale = 1 }, Enum.EasingStyle.Back)
