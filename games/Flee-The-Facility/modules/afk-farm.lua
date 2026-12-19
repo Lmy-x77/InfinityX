@@ -386,29 +386,48 @@ local function AFK_ReadOccupiedValue(object)
   return nil
 end
 
+local function AFK_GetComputerSlotState(computerTable, slot)
+  if not computerTable then
+    return nil
+  end
+
+  local markerName = "ComputerTrigger" .. tostring(slot)
+  local foundFalse = false
+
+  -- The map can expose the slot as a BoolValue named ComputerTriggerN,
+  -- or as a part/model containing a BoolValue named Value.
+  for _, marker in ipairs(computerTable:GetDescendants()) do
+    if marker.Name == markerName then
+      local value = AFK_ReadOccupiedValue(marker)
+
+      if value == nil then
+        value = AFK_ReadOccupiedValue(marker:FindFirstChild("Value", true))
+      end
+
+      if value == true then
+        return true
+      elseif value == false then
+        foundFalse = true
+      end
+    end
+  end
+
+  if foundFalse then
+    return false
+  end
+
+  return nil
+end
+
 local function AFK_IsComputerTriggerBusy(computerTable, trigger)
   if not computerTable or not trigger then
     return false
   end
 
   local slot = AFK_GetTriggerSlot(trigger)
-  local markerName = "ComputerTrigger" .. tostring(slot)
-
-  -- Search every matching marker because some map versions contain a BasePart
-  -- and a BoolValue with the same ComputerTriggerN name.
-  for _, marker in ipairs(computerTable:GetDescendants()) do
-    if marker.Name == markerName and marker ~= trigger then
-      local value = AFK_ReadOccupiedValue(marker)
-      if value ~= nil then
-        return value
-      end
-
-      local nestedValue = marker:FindFirstChild("Value", true)
-      value = AFK_ReadOccupiedValue(nestedValue)
-      if value ~= nil then
-        return value
-      end
-    end
+  local slotState = AFK_GetComputerSlotState(computerTable, slot)
+  if slotState ~= nil then
+    return slotState
   end
 
   local ownValue = trigger:FindFirstChild("Value", true)
@@ -431,18 +450,36 @@ local function AFK_IsComputerTriggerBusy(computerTable, trigger)
 end
 
 local function AFK_IsComputerTableBusy(computerTable)
-  for _, object in ipairs(computerTable:GetDescendants()) do
-    if object.Name:match("^ComputerTrigger%d+$") then
-      local value = AFK_ReadOccupiedValue(object)
-      if value == nil then
-        value = AFK_ReadOccupiedValue(object:FindFirstChild("Value", true))
-      end
-      if value == true then
-        return true
+  for slot = 1, 3 do
+    if AFK_GetComputerSlotState(computerTable, slot) == true then
+      return true
+    end
+  end
+
+  return false
+end
+
+local function AFK_GetPlayer1ActiveComputerTable(map)
+  if not map then
+    return nil
+  end
+
+  for _, computerTable in ipairs(map:GetChildren()) do
+    if computerTable:IsA("Model") and computerTable.Name == "ComputerTable" then
+      local screen = computerTable:FindFirstChild("Screen")
+      local screenIsActive = screen
+        and screen:IsA("BasePart")
+        and screen.Color ~= Color3.fromRGB(40, 127, 71)
+
+      -- Player1 always uses slot 1. Its replicated BoolValue is the
+      -- authoritative indicator for the ComputerTable currently in use.
+      if screenIsActive and AFK_GetComputerSlotState(computerTable, 1) == true then
+        return computerTable
       end
     end
   end
-  return false
+
+  return nil
 end
 
 local function AFK_GetComputerTargets(map, forPlayer2)
@@ -451,8 +488,23 @@ local function AFK_GetComputerTargets(map, forPlayer2)
     return candidates
   end
 
+  -- Player2 must join Player1 on the exact same ComputerTable, using slot 2
+  -- or slot 3. It must never select a separate ComputerTable.
+  local player1Table
+  if forPlayer2 then
+    player1Table = AFK_GetPlayer1ActiveComputerTable(map)
+    if not player1Table then
+      return candidates
+    end
+  end
+
   for _, computerTable in ipairs(map:GetChildren()) do
-    if computerTable:IsA("Model") and computerTable.Name == "ComputerTable" then
+    local isTargetTable = not forPlayer2 or computerTable == player1Table
+
+    if isTargetTable
+      and computerTable:IsA("Model")
+      and computerTable.Name == "ComputerTable" then
+
       local screen = computerTable:FindFirstChild("Screen")
       if screen and screen:IsA("BasePart") and screen.Color ~= Color3.fromRGB(40, 127, 71) then
         for _, trigger in ipairs(computerTable:GetDescendants()) do
@@ -462,12 +514,19 @@ local function AFK_GetComputerTargets(map, forPlayer2)
               or triggerName:match("^trigger%d+$") ~= nil
 
             if looksLikeTrigger then
+              local slot = AFK_GetTriggerSlot(trigger)
+              local isPlayer2Slot = not forPlayer2 or slot == 2 or slot == 3
               local actionSign = trigger:FindFirstChild("ActionSign", true)
-              if actionSign and actionSign.Value == 20 and not AFK_IsComputerTriggerBusy(computerTable, trigger) then
+
+              if isPlayer2Slot
+                and actionSign
+                and actionSign.Value == 20
+                and not AFK_IsComputerTriggerBusy(computerTable, trigger) then
+
                 table.insert(candidates, {
                   Table = computerTable,
                   Trigger = trigger,
-                  Slot = AFK_GetTriggerSlot(trigger),
+                  Slot = slot,
                   TableBusy = AFK_IsComputerTableBusy(computerTable),
                 })
               end
@@ -480,21 +539,7 @@ local function AFK_GetComputerTargets(map, forPlayer2)
 
   table.sort(candidates, function(a, b)
     if forPlayer2 then
-      -- Prefer a different, unused computer first. If every computer is already
-      -- occupied, fall back to another free trigger slot on a claimed table.
-      if a.TableBusy ~= b.TableBusy then
-        return not a.TableBusy
-      end
-
-      local aAlternate = a.Slot > 1
-      local bAlternate = b.Slot > 1
-      if aAlternate ~= bAlternate then
-        return aAlternate
-      end
-
-      if a.Table ~= b.Table then
-        return a.Table:GetFullName() < b.Table:GetFullName()
-      end
+      -- Same table only: use trigger 2 first, then trigger 3.
       return a.Slot < b.Slot
     end
 
@@ -503,6 +548,7 @@ local function AFK_GetComputerTargets(map, forPlayer2)
     if aPrimary ~= bPrimary then
       return aPrimary
     end
+
     return a.Slot < b.Slot
   end)
 
@@ -515,6 +561,7 @@ local function AFK_GetAvailableComputerTarget(map, forPlayer2)
   if not selected then
     return nil, nil
   end
+
   return selected.Trigger, selected.Table
 end
 
@@ -1135,10 +1182,15 @@ local function AFK_HackComputers(forPlayer2)
     local targetTrigger, targetTable = AFK_GetAvailableComputerTarget(map, forPlayer2)
 
     if not targetTrigger then
-      AFK_FarmStats.Status = "No computer available..."
-      AFK_FarmStats.CurrentTarget = "None"
+      if forPlayer2 then
+        AFK_FarmStats.Status = "Waiting for Player1 computer..."
+        AFK_FarmStats.CurrentTarget = "ComputerTrigger1 / waiting for Trigger2 or 3"
+      else
+        AFK_FarmStats.Status = "No computer available..."
+        AFK_FarmStats.CurrentTarget = "None"
+      end
       AFK_UpdateStatsLabel()
-      task.wait(1)
+      task.wait(0.5)
       continue
     end
 
