@@ -35,6 +35,7 @@ local CONFIG = {
   RepelStrength = 720,
   IntroLineDuration = 0.55,
   IntroExpandDuration = 0.72,
+  AutoCloseDelay = 3.0,
 }
 
 local C = {
@@ -213,7 +214,6 @@ for _, yScale in ipairs({ 0.24, 0.76 }) do
   table.insert(bgLines, bar)
 end
 
--- Tracks active touch points so the ambient particles react on mobile too.
 local activeTouches = {}
 local touchBeganConn = UserInputService.TouchStarted:Connect(function(input)
   activeTouches[input] = Vector2.new(input.Position.X, input.Position.Y)
@@ -674,7 +674,7 @@ local divider = create("Frame", {
 
 local footerHint = textLabel({
   Position = UDim2.fromOffset(0, 246),
-  Size = UDim2.new(1, -180, 0, 18),
+  Size = UDim2.new(1, 0, 0, 18),
   Font = Enum.Font.Gotham,
   Text = "A BETTER EXPERIENCE STARTS HERE",
   TextSize = 9,
@@ -685,61 +685,11 @@ local footerHint = textLabel({
   Parent = inner,
 })
 
-local continueButton = create("TextButton", {
-  Name = "GetStartedButton",
-  AnchorPoint = Vector2.new(1, 0),
-  Position = UDim2.new(1, 0, 0, 240),
-  Size = UDim2.fromOffset(164, 42),
-  BackgroundColor3 = C.AccentSoft,
-  BackgroundTransparency = 1,
-  BorderSizePixel = 0,
-  AutoButtonColor = false,
-  Text = "GET STARTED",
-  TextColor3 = C.White,
-  TextTransparency = 1,
-  TextSize = 10,
-  Font = Enum.Font.GothamBold,
-  ZIndex = 9,
-  Parent = inner,
-})
-corner(continueButton, 9)
-local buttonStroke = stroke(continueButton, C.Accent, 1, 1)
-
-create("UIGradient", {
-  Rotation = 0,
-  Color = ColorSequence.new(
-    Color3.fromRGB(170, 139, 235),
-    Color3.fromRGB(112, 84, 177)
-  ),
-  Parent = continueButton,
-})
-
-local buttonScale = create("UIScale", {
-  Scale = 0.94,
-  Parent = continueButton,
-})
-
-local buttonArrow = textLabel({
-  AnchorPoint = Vector2.new(1, 0.5),
-  Position = UDim2.new(1, -13, 0.5, 0),
-  Size = UDim2.fromOffset(15, 18),
-  Font = Enum.Font.GothamBold,
-  Text = "›",
-  TextSize = 19,
-  TextColor3 = C.White,
-  TextTransparency = 1,
-  TextXAlignment = Enum.TextXAlignment.Center,
-  ZIndex = 10,
-  Parent = continueButton,
-})
-
 local function disconnect(connection)
   if connection then
     connection:Disconnect()
   end
 end
-
-local inputConn
 
 local function dismiss()
   if closing then
@@ -748,10 +698,6 @@ local function dismiss()
 
   closing = true
   active = false
-  disconnect(inputConn)
-  continueButton.Active = false
-  continueButton.AutoButtonColor = false
-
   disconnect(physicsConnection)
   disconnect(touchBeganConn)
   disconnect(touchMovedConn)
@@ -766,7 +712,6 @@ local function dismiss()
   animate(sphereStroke, 0.35, { Transparency = 1 })
   animate(pulseStroke, 0.35, { Transparency = 1 })
   animate(orbitStroke, 0.35, { Transparency = 1 })
-  animate(buttonStroke, 0.3, { Transparency = 1 })
   animate(logoImage, 0.35, { ImageTransparency = 1 })
   animate(blur, 0.5, { Size = 0 }, Enum.EasingStyle.Quad)
   animate(colorCorrection, 0.5, {
@@ -783,14 +728,11 @@ local function dismiss()
     subtitle,
     description,
     footerHint,
-    continueButton,
-    buttonArrow,
   }) do
     local property = object:IsA("TextButton") and "TextTransparency" or "TextTransparency"
     animate(object, 0.32, { [property] = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
   end
 
-  animate(continueButton, 0.32, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
   animate(divider, 0.32, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
   animate(verticalLine, 0.32, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
   animate(logoSphere, 0.32, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
@@ -823,34 +765,6 @@ local function dismiss()
   end
 end
 
-continueButton.Activated:Connect(dismiss)
-continueButton.MouseEnter:Connect(function()
-  if not closing then
-    animate(buttonScale, 0.18, { Scale = 1.03 }, Enum.EasingStyle.Quad)
-    animate(continueButton, 0.18, { BackgroundColor3 = C.Accent }, Enum.EasingStyle.Quad)
-    animate(buttonArrow, 0.18, { Position = UDim2.new(1, -10, 0.5, 0) }, Enum.EasingStyle.Quad)
-  end
-end)
-continueButton.MouseLeave:Connect(function()
-  if not closing then
-    animate(buttonScale, 0.18, { Scale = 1 }, Enum.EasingStyle.Quad)
-    animate(continueButton, 0.18, { BackgroundColor3 = C.AccentSoft }, Enum.EasingStyle.Quad)
-    animate(buttonArrow, 0.18, { Position = UDim2.new(1, -13, 0.5, 0) }, Enum.EasingStyle.Quad)
-  end
-end)
-
-inputConn = UserInputService.InputBegan:Connect(function(input, processed)
-  if processed or closing then
-    return
-  end
-
-  if input.KeyCode == Enum.KeyCode.Return or input.KeyCode == Enum.KeyCode.Space then
-    dismiss()
-  end
-end)
-
-
--- Intro animation: the panel opens, then the welcome content fades in.
 animate(background, 0.5, { BackgroundTransparency = 0.08 }, Enum.EasingStyle.Quad)
 
 for _, bar in ipairs(bgLines) do
@@ -891,7 +805,6 @@ animate(logoImage, 0.7, { ImageTransparency = 0 }, Enum.EasingStyle.Quart)
 animate(logoScale, 0.75, { Scale = 1 }, Enum.EasingStyle.Back)
 animate(verticalLine, 0.55, { BackgroundTransparency = 0.35 })
 
--- Gentle logo pulse.
 task.spawn(function()
   while active and logoPulseRing.Parent do
     logoPulseRing.Size = UDim2.fromOffset(96, 96)
@@ -919,7 +832,6 @@ orbitConnection = RunService.RenderStepped:Connect(function(dt)
   logoOrbit.Rotation = (logoOrbit.Rotation + dt * 42) % 360
 end)
 
--- If the user closes the intro before this point, do not continue animating it.
 task.wait(0.14)
 if closing then
   return
@@ -940,10 +852,8 @@ end
 animate(divider, 0.5, { BackgroundTransparency = 0.55 })
 animate(description, 0.5, { TextTransparency = 0 })
 animate(footerHint, 0.45, { TextTransparency = 0 })
-animate(continueButton, 0.45, {
-  BackgroundTransparency = 0,
-  TextTransparency = 0,
-}, Enum.EasingStyle.Back)
-animate(buttonStroke, 0.45, { Transparency = 0.25 })
-animate(buttonArrow, 0.45, { TextTransparency = 0 })
-animate(buttonScale, 0.5, { Scale = 1 }, Enum.EasingStyle.Back)
+
+task.wait(CONFIG.AutoCloseDelay)
+if not closing then
+  dismiss()
+end
