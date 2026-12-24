@@ -1575,52 +1575,145 @@ function Library:SafeCallback(Func: (...any) -> ...any, ...: any)
     return table.unpack(Result, 2, Result.n)
 end
 
-function Library:MakeDraggable(UI: GuiObject, DragFrame: GuiObject, IgnoreToggled: boolean?, IsMainWindow: boolean?)
-    local StartPos
-    local FramePos
-    local Dragging = false
-    local Changed
+--// Só aceita o MESMO dedo que começou o arrasto
+local function IsSameDrag(Input: InputObject, DragInput: InputObject?)
+    if not DragInput then
+        return false
+    end
+
+    if DragInput.UserInputType == Enum.UserInputType.Touch then
+        return Input == DragInput
+    end
+
+    return Input.UserInputType == Enum.UserInputType.MouseMovement
+end
+
+--// Limites (posição do canto superior esquerdo) para não sair da tela
+local function GetDragBounds(Size: Vector2): (Vector2, Vector2)
+    local Margin = 4
+    local TopInset = cloneref(game:GetService("GuiService")):GetGuiInset()
+    local ScreenPos, ScreenSize = ScreenGui.AbsolutePosition, ScreenGui.AbsoluteSize
+
+    local Min = Vector2.new(ScreenPos.X + Margin, ScreenPos.Y - TopInset.Y + Margin)
+    local Max = ScreenPos + ScreenSize - Size - Vector2.new(Margin, Margin)
+
+    return Min, Max
+end
+
+--// Retorna a posição corrigida para o elemento ficar dentro da tela
+function Library:GetClampedPosition(UI: GuiObject, SnapToEdge: boolean?): UDim2
+    local Min, Max = GetDragBounds(UI.AbsoluteSize)
+    local Current = UI.AbsolutePosition
+
+    local X = math.max(Min.X, math.min(Current.X, Max.X))
+    local Y = math.max(Min.Y, math.min(Current.Y, Max.Y))
+
+    if SnapToEdge then
+        X = (X < (Min.X + Max.X) / 2) and Min.X or Max.X
+    end
+
+    return UI.Position + UDim2.fromOffset(X - Current.X, Y - Current.Y)
+end
+
+function Library:MakeDraggable(UI: GuiObject, DragFrame: GuiObject, IgnoreToggled: boolean?, IsMainWindow: boolean?, Options: any?)
+    Options = Options or {}
+
+    local DragInput, StartPos, FramePos, StartAbs, StartSize, Changed
+    local Moved = false
+    local DragThreshold = 8 --// pixels para diferenciar toque de arrasto
+
+    local function Stop(Released: boolean, Cancelled: boolean?)
+        if not DragInput then
+            return
+        end
+
+        DragInput = nil
+        if Changed then
+            Changed:Disconnect()
+            Changed = nil
+        end
+
+        if not Released then
+            return
+        end
+
+        if Options.OnRelease then
+            Library:SafeCallback(Options.OnRelease, Moved)
+        end
+        if Options.OnClick and not Moved and not Cancelled then
+            Library:SafeCallback(Options.OnClick)
+        end
+    end
+
     DragFrame.InputBegan:Connect(function(Input: InputObject)
         if not IsClickInput(Input) or IsMainWindow and Library.CantDragForced then
             return
         end
 
-        StartPos = Input.Position
-        FramePos = UI.Position
-        Dragging = true
-
-        Changed = Input.Changed:Connect(function()
-            if Input.UserInputState ~= Enum.UserInputState.End then
+        --// Ignora um segundo dedo enquanto o primeiro ainda arrasta
+        if DragInput then
+            local State = DragInput.UserInputState
+            if State ~= Enum.UserInputState.End and State ~= Enum.UserInputState.Cancel then
                 return
             end
+            Stop(false)
+        end
 
-            Dragging = false
-            if Changed and Changed.Connected then
-                Changed:Disconnect()
-                Changed = nil
+        DragInput = Input
+        StartPos = Input.Position
+        FramePos = UI.Position
+        StartAbs = UI.AbsolutePosition
+        StartSize = UI.AbsoluteSize
+        Moved = false
+
+        if Options.OnStart then
+            Library:SafeCallback(Options.OnStart)
+        end
+
+        Changed = Input.Changed:Connect(function()
+            local State = Input.UserInputState
+            if State == Enum.UserInputState.End then
+                Stop(true)
+            elseif State == Enum.UserInputState.Cancel then
+                Stop(true, true)
             end
         end)
     end)
+
     Library:GiveSignal(UserInputService.InputChanged:Connect(function(Input: InputObject)
+        if not DragInput then
+            return
+        end
+
         if
             (not IgnoreToggled and not Library.Toggled)
             or (IsMainWindow and Library.CantDragForced)
             or not (ScreenGui and ScreenGui.Parent)
         then
-            Dragging = false
-            if Changed and Changed.Connected then
-                Changed:Disconnect()
-                Changed = nil
-            end
-
+            Stop(false)
             return
         end
 
-        if Dragging and IsHoverInput(Input) then
-            local Delta = Input.Position - StartPos
-            UI.Position =
-                UDim2.new(FramePos.X.Scale, FramePos.X.Offset + Delta.X, FramePos.Y.Scale, FramePos.Y.Offset + Delta.Y)
+        if not IsSameDrag(Input, DragInput) then
+            return
         end
+
+        local Delta = Input.Position - StartPos
+        if not Moved then
+            if Vector2.new(Delta.X, Delta.Y).Magnitude < DragThreshold then
+                return
+            end
+            Moved = true
+        end
+
+        local DeltaX, DeltaY = Delta.X, Delta.Y
+        if not IsMainWindow then
+            local Min, Max = GetDragBounds(StartSize)
+            DeltaX = math.max(Min.X - StartAbs.X, math.min(DeltaX, Max.X - StartAbs.X))
+            DeltaY = math.max(Min.Y - StartAbs.Y, math.min(DeltaY, Max.Y - StartAbs.Y))
+        end
+
+        UI.Position = UDim2.new(FramePos.X.Scale, FramePos.X.Offset + DeltaX, FramePos.Y.Scale, FramePos.Y.Offset + DeltaY)
     end))
 end
 
@@ -1629,6 +1722,7 @@ function Library:MakeResizable(UI: GuiObject, DragFrame: GuiObject, Callback: ()
     local FrameSize
     local Dragging = false
     local Changed
+    local ActiveInput
 
     DragFrame.InputBegan:Connect(function(Input: InputObject)
         if not IsClickInput(Input) then
@@ -1638,6 +1732,7 @@ function Library:MakeResizable(UI: GuiObject, DragFrame: GuiObject, Callback: ()
         StartPos = Input.Position
         FrameSize = UI.Size
         Dragging = true
+        ActiveInput = Input
 
         Changed = Input.Changed:Connect(function()
             if Input.UserInputState ~= Enum.UserInputState.End then
@@ -11769,143 +11864,163 @@ function Library:CreateWindow(WindowInfo)
         end)
     end
 
-do
-        local ToggleBtnTexture = "rbxassetid://92308401887821"
-        
-        local ToggleBtnSize = 48   
-        local ToggleBtnIconSize = 34 
+    do
+        local IconSize = 28
+        local ButtonSize = Library.IsMobile and 52 or 48
+        local TopMargin = 6
 
-        local ToggleBtnFrame = New("ImageButton", {
+        local Button = New("ImageButton", {
             AnchorPoint = Vector2.new(0.5, 0),
-            BackgroundColor3 = "BackgroundColor",
-            Position = UDim2.new(0.5, 0, 0, 6),
-            Size = UDim2.fromOffset(ToggleBtnSize, ToggleBtnSize),
-            AutoButtonColor = false,
+            BackgroundColor3 = "MainColor",
+            Size = UDim2.fromOffset(ButtonSize, ButtonSize),
             ZIndex = 10,
             Parent = ScreenGui,
         })
-        New("UICorner", {
-            CornerRadius = UDim.new(1, 0),
-            Parent = ToggleBtnFrame,
+        New("UICorner", { CornerRadius = UDim.new(0, 15), Parent = Button })
+        New("UIGradient", {
+            Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(150, 150, 165)),
+            Rotation = 90,
+            Parent = Button,
         })
-
-        local ToggleBtnOutline = New("UIStroke", {
-            Color = Library.Toggled and "AccentColor" or "OutlineColor",
-            Thickness = Library.Toggled and 1.5 or 1,
-            ZIndex = 2,
-            Parent = ToggleBtnFrame,
-        })
-        New("UIStroke", {
-            Color = "DarkColor",
+        local Stroke = New("UIStroke", {
+            Color = "OutlineColor",
             Thickness = 1.5,
-            ZIndex = 1,
-            Parent = ToggleBtnFrame,
+            Parent = Button,
         })
 
-        local ToggleBtnIcon = New("ImageLabel", {
+        --// Brilho externo
+        local Glow = New("Frame", {
             AnchorPoint = Vector2.new(0.5, 0.5),
             BackgroundTransparency = 1,
-            Image = ToggleBtnTexture,
-            ImageColor3 = Color3.new(1, 1, 1),
             Position = UDim2.fromScale(0.5, 0.5),
-            Size = UDim2.fromOffset(ToggleBtnIconSize, ToggleBtnIconSize),
-            ZIndex = 10,
-            Parent = ToggleBtnFrame,
+            Size = UDim2.new(1, 4, 1, 4),
+            Parent = Button,
+        })
+        New("UICorner", { CornerRadius = UDim.new(0, 17), Parent = Glow })
+        local GlowStroke = New("UIStroke", {
+            Color = "AccentColor",
+            Thickness = 3,
+            Transparency = 1,
+            Parent = Glow,
         })
 
-        local ToggleBtnAnimInfo = TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-        local ToggleBtnFadeInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-
-        --// Posição: colado no topo da tela (descontando a barra do Roblox)
-        local ToggleBtnTopMargin = 4 --// distância da borda do topo, ajuste aqui
-        local GuiInsetY = 0
-        pcall(function()
-            GuiInsetY = cloneref(game:GetService("GuiService")):GetGuiInset().Y
-        end)
-
-        local ToggleBtnRestPosition = UDim2.new(0.5, 0, 0, ToggleBtnTopMargin - GuiInsetY)
-        local ToggleBtnHiddenPosition = UDim2.new(0.5, 0, 0, ToggleBtnTopMargin - GuiInsetY - 28)
-
-        local ToggleBtnScale = New("UIScale", {
-            Scale = 0.6,
-            Parent = ToggleBtnFrame,
+        local Icon = New("ImageLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Image = "rbxassetid://92308401887821",
+            Position = UDim2.new(0.5, 0, 0.5, -3),
+            Size = UDim2.fromOffset(IconSize, IconSize),
+            Parent = Button,
         })
 
-        local ToggleBtnStrokes = {}
-        for _, Child in ToggleBtnFrame:GetChildren() do
-            if Child:IsA("UIStroke") then
-                table.insert(ToggleBtnStrokes, Child)
+        --// Indicador de aberto/fechado
+        local Indicator = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 1),
+            BackgroundColor3 = "AccentColor",
+            Position = UDim2.new(0.5, 0, 1, -5),
+            Size = UDim2.fromOffset(6, 3),
+            Parent = Button,
+        })
+        New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = Indicator })
+
+        local Scale = New("UIScale", { Scale = 0.6, Parent = Button })
+
+        local Fast = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        local Smooth = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+        local Pop = TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+
+        local GuiInsetY = cloneref(game:GetService("GuiService")):GetGuiInset().Y
+        local RestPosition = UDim2.new(0.5, 0, 0, TopMargin - GuiInsetY)
+
+        local function UpdateToggleButton(SkipAnim)
+            local Open = Library.Toggled
+            local Info = SkipAnim and TweenInfo.new(0) or Smooth
+
+            Library.Registry[Stroke].Color = Open and "AccentColor" or "OutlineColor"
+
+            TweenService:Create(Stroke, Info, {
+                Color = Open and Library.Scheme.AccentColor or Library.Scheme.OutlineColor,
+            }):Play()
+            TweenService:Create(Indicator, Info, {
+                Size = UDim2.fromOffset(Open and 18 or 6, 3),
+                BackgroundTransparency = Open and 0 or 0.5,
+            }):Play()
+
+            if Button.Visible and Button.BackgroundTransparency < 1 then
+                TweenService:Create(GlowStroke, Info, { Transparency = Open and 0.8 or 1 }):Play()
             end
         end
 
-        --// Estado inicial: invisível até a intro terminar
-        ToggleBtnFrame.Visible = false
-        ToggleBtnFrame.Position = ToggleBtnHiddenPosition
-        ToggleBtnFrame.BackgroundTransparency = 1
-        ToggleBtnIcon.ImageTransparency = 1
-        for _, Stroke in ToggleBtnStrokes do
-            Stroke.Transparency = 1
-        end
+        --// Estado inicial escondido (até a intro terminar)
+        Button.Visible = false
+        Button.Position = RestPosition - UDim2.fromOffset(0, 28)
+        Button.BackgroundTransparency = 1
+        Stroke.Transparency = 1
+        Icon.ImageTransparency = 1
+        Indicator.Visible = false
 
-        local ToggleBtnShown = false
+        local Shown = false
         local function ShowToggleButton()
-            if ToggleBtnShown or Library.Unloaded then
+            if Shown or Library.Unloaded then
                 return
             end
-            ToggleBtnShown = true
+            Shown = true
 
-            ToggleBtnFrame.Visible = true
-
-            local SlideInfo = TweenInfo.new(0.6, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-            local PopInfo = TweenInfo.new(0.65, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-            local FadeInfo = TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-
-            TweenService:Create(ToggleBtnFrame, SlideInfo, { Position = ToggleBtnRestPosition }):Play()
-            TweenService:Create(ToggleBtnFrame, FadeInfo, { BackgroundTransparency = 0 }):Play()
-            TweenService:Create(ToggleBtnScale, PopInfo, { Scale = 1 }):Play()
-            TweenService:Create(ToggleBtnIcon, FadeInfo, { ImageTransparency = 0 }):Play()
-            for _, Stroke in ToggleBtnStrokes do
-                TweenService:Create(Stroke, FadeInfo, { Transparency = 0 }):Play()
-            end
+            Button.Visible = true
+            Indicator.Visible = true
+            TweenService:Create(Button, Smooth, { Position = RestPosition, BackgroundTransparency = 0.05 }):Play()
+            TweenService:Create(Scale, Pop, { Scale = 1 }):Play()
+            TweenService:Create(Stroke, Smooth, { Transparency = 0 }):Play()
+            TweenService:Create(Icon, Smooth, { ImageTransparency = 0 }):Play()
+            TweenService:Create(GlowStroke, Smooth, { Transparency = Library.Toggled and 0.8 or 1 }):Play()
         end
-
         Library._ShowToggleButton = ShowToggleButton
 
-        --// Sem AutoShow não existe intro: o botão precisa aparecer para poder abrir a UI
+        --// Arrasto + clique (arrastar não abre nem fecha a hub)
+        local MoveTween
+        Library:MakeDraggable(Button, Button, true, false, {
+            OnStart = function()
+                if MoveTween then
+                    MoveTween:Cancel()
+                end
+                TweenService:Create(Scale, Fast, { Scale = 0.9 }):Play()
+            end,
+            OnRelease = function(Moved)
+                TweenService:Create(Scale, Pop, { Scale = 1 }):Play()
+
+                if Moved then
+                    --// No mobile o botão gruda na lateral mais próxima
+                    MoveTween = TweenService:Create(Button, Smooth, {
+                        Position = Library:GetClampedPosition(Button, Library.IsMobile),
+                    })
+                    MoveTween:Play()
+                end
+            end,
+            OnClick = function()
+                Library:Toggle()
+            end,
+        })
+
+        if not Library.IsMobile then
+            Button.MouseEnter:Connect(function()
+                TweenService:Create(Scale, Fast, { Scale = 1.07 }):Play()
+            end)
+            Button.MouseLeave:Connect(function()
+                TweenService:Create(Scale, Fast, { Scale = 1 }):Play()
+            end)
+        end
+
+        --// Girar o celular não deixa o botão fora da tela
+        Library:GiveSignal(ScreenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            task.defer(function()
+                if Shown and not Library.Unloaded then
+                    Button.Position = Library:GetClampedPosition(Button, Library.IsMobile)
+                end
+            end)
+        end))
+
         if not WindowInfo.AutoShow then
             ShowToggleButton()
         end
-
-        local function UpdateToggleButton(SkipAnim)
-            local IsOpen = Library.Toggled
-
-
-            Library.Registry[ToggleBtnOutline].Color = IsOpen and "AccentColor" or "OutlineColor"
-            local TargetOutlineColor = GetSchemeValue(IsOpen and "AccentColor" or "OutlineColor")
-
-            if SkipAnim then
-                ToggleBtnOutline.Color = TargetOutlineColor
-                ToggleBtnOutline.Thickness = IsOpen and 1.5 or 1
-            else
-                
-                TweenService:Create(ToggleBtnOutline, ToggleBtnFadeInfo, {
-                    Color = TargetOutlineColor,
-                    Thickness = IsOpen and 1.5 or 1,
-                }):Play()
-
-                ToggleBtnIcon.Rotation = -90
-                ToggleBtnIcon.Size = UDim2.fromOffset(0, 0)
-                TweenService:Create(ToggleBtnIcon, ToggleBtnAnimInfo, {
-                    Rotation = 0,
-                    Size = UDim2.fromOffset(ToggleBtnIconSize, ToggleBtnIconSize),
-                }):Play()
-            end
-        end
-
-        ToggleBtnFrame.MouseButton1Click:Connect(function()
-            Library:Toggle()
-        end)
-        Library:MakeDraggable(ToggleBtnFrame, ToggleBtnFrame, true)
 
         local WindowEntrancePlayed = false
 
@@ -11923,12 +12038,10 @@ do
                     PlayWindowEntrance()
                 end
             end
-        else
-            if Library.Toggled and not WindowEntrancePlayed then
-                WindowEntrancePlayed = true
-                Library.HasShownOnce = true
-                task.defer(PlayWindowEntrance)
-            end
+        elseif Library.Toggled and not WindowEntrancePlayed then
+            WindowEntrancePlayed = true
+            Library.HasShownOnce = true
+            task.defer(PlayWindowEntrance)
         end
 
         UpdateToggleButton(true)
