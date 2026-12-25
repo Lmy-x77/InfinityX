@@ -188,14 +188,14 @@ local function AFK_FireAction()
   )
 end
 
-local function AFK_CheckComputerAction(trigger, progress)
-  if not trigger or not progress then
-    return false
+local function AFK_CheckComputerAction(trigger)
+  if not trigger then
+    return false, nil
   end
 
   local currentMap = AFK_GetMap()
   if not currentMap then
-    return false
+    return false, nil
   end
 
   local function canContinue()
@@ -206,45 +206,57 @@ local function AFK_CheckComputerAction(trigger, progress)
       and not AFK_IsBeast()
   end
 
+  local function getProgress()
+    local stats = LocalPlayer:FindFirstChild("TempPlayerStatsModule")
+    return stats and stats:FindFirstChild("ActionProgress", true)
+  end
+
   local function waitForHackStart(duration)
     local deadline = tick() + duration
 
     while canContinue() and tick() < deadline do
-      if progress.Value > 0 then
-        return true
+      local progress = getProgress()
+      if progress and progress.Value > 0 then
+        return progress
       end
-
       task.wait(0.05)
     end
 
-    return progress.Value > 0
+    local progress = getProgress()
+    if progress and progress.Value > 0 then
+      return progress
+    end
+    return nil
   end
 
   local attempt = 0
-
   while canContinue() do
-    if progress.Value > 0 then
-      return true
-    end
-
-    attempt = attempt + 1
+    -- Send Input before waiting for ActionProgress: the value may only be
+    -- created after the server accepts the interaction.
     AFK_FarmStats.Status = "Starting computer interaction..."
     AFK_FarmStats.CurrentTarget =
       "Trigger " .. tostring(AFK_GetTriggerSlot(trigger)) ..
-      " / Attempt " .. tostring(attempt)
+      " / Attempt " .. tostring(attempt + 1)
     AFK_UpdateStatsLabel()
 
-    -- Try the normal interaction first.
     AFK_FireAction()
-    if waitForHackStart(0.75) then
-      return true
+
+    local progress = waitForHackStart(2)
+    if progress then
+      return true, progress
     end
 
     if not canContinue() then
       break
     end
 
-    -- If the interaction did not register, step away and re-enter the trigger.
+    attempt = attempt + 1
+    AFK_FarmStats.Status = "Hack not started — repositioning..."
+    AFK_FarmStats.CurrentTarget =
+      "Trigger " .. tostring(AFK_GetTriggerSlot(trigger)) ..
+      " / Retry " .. tostring(attempt)
+    AFK_UpdateStatsLabel()
+
     local triggerCFrame = trigger.CFrame
     local approachCFrame = CFrame.lookAt(
       triggerCFrame.Position - triggerCFrame.LookVector * 5,
@@ -255,31 +267,22 @@ local function AFK_CheckComputerAction(trigger, progress)
       break
     end
 
-    task.wait(AFK_Settings.RemoteDelay)
+    task.wait(math.max(AFK_Settings.RemoteDelay, 0.15))
 
-    if progress.Value > 0 then
-      return true
+    progress = getProgress()
+    if progress and progress.Value > 0 then
+      return true, progress
     end
 
     if not AFK_TeleportTo(triggerCFrame) or not canContinue() then
       break
     end
 
-    task.wait(AFK_Settings.RemoteDelay)
-
-    if progress.Value > 0 then
-      return true
-    end
-
-    AFK_FireAction()
-    if waitForHackStart(0.75) then
-      return true
-    end
-
-    task.wait(0.1)
+    task.wait(math.max(AFK_Settings.RemoteDelay, 0.2))
   end
 
-  return progress.Value > 0
+  local progress = getProgress()
+  return progress ~= nil and progress.Value > 0, progress
 end
 
 local function AFK_UpdateStatsLabel()
@@ -1195,22 +1198,12 @@ local function AFK_HackExtraComputer(targetTrigger, forPlayer2)
     return false
   end
 
-  local stats = LocalPlayer:FindFirstChild("TempPlayerStatsModule")
-  local progress = stats and stats:FindFirstChild("ActionProgress")
-
-  while not progress and AFK_FarmStats.IsActive do
-    task.wait(0.1)
-
-    stats = LocalPlayer:FindFirstChild("TempPlayerStatsModule")
-    progress = stats and stats:FindFirstChild("ActionProgress")
-  end
-
-  if not AFK_FarmStats.IsActive or not progress then
+  local started, progress = AFK_CheckComputerAction(targetTrigger)
+  if not started or not progress then
     return false
   end
 
   local completed = false
-
   local progressConnection = progress:GetPropertyChangedSignal("Value"):Connect(function()
     if progress.Value >= 1 then
       completed = true
@@ -1219,11 +1212,6 @@ local function AFK_HackExtraComputer(targetTrigger, forPlayer2)
 
   if progress.Value >= 1 then
     completed = true
-  end
-
-  if not AFK_CheckComputerAction(targetTrigger, progress) then
-    progressConnection:Disconnect()
-    return false
   end
 
   while AFK_FarmStats.IsActive and AFK_IsInMatch() and not completed do
@@ -1364,36 +1352,20 @@ local function AFK_HackComputers(forPlayer2)
       return
     end
 
-    local stats = LocalPlayer:FindFirstChild("TempPlayerStatsModule")
-    local progress = stats and stats:FindFirstChild("ActionProgress")
-
-    while not progress and AFK_FarmStats.IsActive do
-      task.wait(0.1)
-
-      stats = LocalPlayer:FindFirstChild("TempPlayerStatsModule")
-      progress = stats and stats:FindFirstChild("ActionProgress")
-    end
-
-    if not AFK_FarmStats.IsActive or not progress then
+    local started, progress = AFK_CheckComputerAction(targetTrigger)
+    if not started or not progress then
       return
     end
 
     local completed = false
-
-    local progressConnection =
-      progress:GetPropertyChangedSignal("Value"):Connect(function()
-        if progress.Value >= 1 then
-          completed = true
-        end
-      end)
+    local progressConnection = progress:GetPropertyChangedSignal("Value"):Connect(function()
+      if progress.Value >= 1 then
+        completed = true
+      end
+    end)
 
     if progress.Value >= 1 then
       completed = true
-    end
-
-    if not AFK_CheckComputerAction(targetTrigger, progress) then
-      progressConnection:Disconnect()
-      return
     end
 
     while AFK_FarmStats.IsActive and AFK_IsInMatch() and not completed do
