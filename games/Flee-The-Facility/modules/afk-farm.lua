@@ -96,11 +96,50 @@ local function AFK_IsInMatch()
   )
 end
 
-local function AFK_IsBeast()
-  local stats = LocalPlayer:FindFirstChild("TempPlayerStatsModule")
-  local value = stats and stats:FindFirstChild("IsBeast")
+local function AFK_GetRoleState()
+  local character = LocalPlayer.Character
+  local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
 
-  return value and value.Value or false
+  -- Hammer ownership is a fallback while the role flag is replicating.
+  local hammer = character and character:FindFirstChild("Hammer", true)
+  local hammerEvent = character and character:FindFirstChild("HammerEvent", true)
+  local backpackHammer = backpack and backpack:FindFirstChild("Hammer", true)
+
+  if hammer or hammerEvent or backpackHammer then
+    return "Beast"
+  end
+
+  local stats = LocalPlayer:FindFirstChild("TempPlayerStatsModule")
+  local value = stats and stats:FindFirstChild("IsBeast", true)
+
+  if not value then
+    value = LocalPlayer:FindFirstChild("IsBeast", true)
+  end
+
+  if not value and character then
+    value = character:FindFirstChild("IsBeast", true)
+  end
+
+  if value then
+    local ok, isBeast = pcall(function()
+      return value.Value
+    end)
+
+    if ok then
+      return isBeast == true and "Beast" or "Survivor"
+    end
+  end
+
+  local attribute = LocalPlayer:GetAttribute("IsBeast")
+  if attribute ~= nil then
+    return attribute == true and "Beast" or "Survivor"
+  end
+
+  return "Unknown"
+end
+
+local function AFK_IsBeast()
+  return AFK_GetRoleState() == "Beast"
 end
 
 local function AFK_IsPlayerInLobby(player)
@@ -154,56 +193,93 @@ local function AFK_CheckComputerAction(trigger, progress)
     return false
   end
 
-  if not AFK_FarmStats.IsActive or not AFK_IsInMatch() then
+  local currentMap = AFK_GetMap()
+  if not currentMap then
     return false
   end
 
-  local started = progress.Value > 0
-  local startTime = tick()
+  local function canContinue()
+    return AFK_FarmStats.IsActive
+      and AFK_IsInMatch()
+      and trigger.Parent ~= nil
+      and AFK_GetMap() == currentMap
+      and not AFK_IsBeast()
+  end
 
-  while AFK_FarmStats.IsActive and AFK_IsInMatch() and tick() - startTime < 2 do
+  local function waitForHackStart(duration)
+    local deadline = tick() + duration
+
+    while canContinue() and tick() < deadline do
+      if progress.Value > 0 then
+        return true
+      end
+
+      task.wait(0.05)
+    end
+
+    return progress.Value > 0
+  end
+
+  local attempt = 0
+
+  while canContinue() do
     if progress.Value > 0 then
-      started = true
+      return true
+    end
+
+    attempt = attempt + 1
+    AFK_FarmStats.Status = "Starting computer interaction..."
+    AFK_FarmStats.CurrentTarget =
+      "Trigger " .. tostring(AFK_GetTriggerSlot(trigger)) ..
+      " / Attempt " .. tostring(attempt)
+    AFK_UpdateStatsLabel()
+
+    -- Try the normal interaction first.
+    AFK_FireAction()
+    if waitForHackStart(0.75) then
+      return true
+    end
+
+    if not canContinue() then
       break
     end
 
-    task.wait(0.05)
+    -- If the interaction did not register, step away and re-enter the trigger.
+    local triggerCFrame = trigger.CFrame
+    local approachCFrame = CFrame.lookAt(
+      triggerCFrame.Position - triggerCFrame.LookVector * 5,
+      triggerCFrame.Position
+    )
+
+    if not AFK_TeleportTo(approachCFrame) or not canContinue() then
+      break
+    end
+
+    task.wait(AFK_Settings.RemoteDelay)
+
+    if progress.Value > 0 then
+      return true
+    end
+
+    if not AFK_TeleportTo(triggerCFrame) or not canContinue() then
+      break
+    end
+
+    task.wait(AFK_Settings.RemoteDelay)
+
+    if progress.Value > 0 then
+      return true
+    end
+
+    AFK_FireAction()
+    if waitForHackStart(0.75) then
+      return true
+    end
+
+    task.wait(0.1)
   end
 
-  if not AFK_FarmStats.IsActive or not AFK_IsInMatch() then
-    return false
-  end
-
-  if started or progress.Value > 0 then
-    return true
-  end
-
-  local triggerCFrame = trigger.CFrame
-
-  AFK_TeleportTo(CFrame.lookAt(
-    triggerCFrame.Position - triggerCFrame.LookVector * 5,
-    triggerCFrame.Position
-  ))
-
-  if not AFK_FarmStats.IsActive or not AFK_IsInMatch() then
-    return false
-  end
-
-  AFK_TeleportTo(triggerCFrame)
-
-  if not AFK_FarmStats.IsActive or not AFK_IsInMatch() then
-    return false
-  end
-
-  task.wait(AFK_Settings.RemoteDelay)
-
-  if not AFK_FarmStats.IsActive or not AFK_IsInMatch() then
-    return false
-  end
-
-  AFK_FireAction()
-
-  return true
+  return progress.Value > 0
 end
 
 local function AFK_UpdateStatsLabel()
@@ -1145,8 +1221,10 @@ local function AFK_HackExtraComputer(targetTrigger, forPlayer2)
     completed = true
   end
 
-  AFK_FireAction()
-  AFK_CheckComputerAction(targetTrigger, progress)
+  if not AFK_CheckComputerAction(targetTrigger, progress) then
+    progressConnection:Disconnect()
+    return false
+  end
 
   while AFK_FarmStats.IsActive and AFK_IsInMatch() and not completed do
     if progress.Value >= 1 then
@@ -1313,8 +1391,10 @@ local function AFK_HackComputers(forPlayer2)
       completed = true
     end
 
-    AFK_FireAction()
-    AFK_CheckComputerAction(targetTrigger, progress)
+    if not AFK_CheckComputerAction(targetTrigger, progress) then
+      progressConnection:Disconnect()
+      return
+    end
 
     while AFK_FarmStats.IsActive and AFK_IsInMatch() and not completed do
       if progress.Value >= 1 then
@@ -1646,7 +1726,7 @@ local function AFK_GetNearbyPlayer()
         local hrp = character and character:FindFirstChild("HumanoidRootPart")
         if hrp then
           local distance = (hrp.Position - beastHrp.Position).Magnitude
-          if distance <= 15 and distance < nearestDistance then
+          if distance <= 25 and distance < nearestDistance then
             nearestDistance = distance
             nearestPlayer = player
           end
@@ -1728,19 +1808,14 @@ local function AFK_GetHammerEvent()
     return nil
   end
 
-  local hammer = character:FindFirstChild("Hammer")
+  local hammer = character:FindFirstChild("Hammer", true)
+  local hammerEvent = hammer and hammer:FindFirstChild("HammerEvent", true)
 
-  if not hammer then
-    return nil
+  if not hammerEvent then
+    hammerEvent = character:FindFirstChild("HammerEvent", true)
   end
 
-  local hammerEvent = hammer:FindFirstChild("HammerEvent", true)
-
-  if hammerEvent then
-    return hammerEvent
-  end
-
-  return nil
+  return hammerEvent
 end
 
 local function AFK_HuntSurvivors()
@@ -2173,7 +2248,17 @@ local function AFK_EscapeAsPlayer2()
     task.wait(0.2)
   end
 
-  if not AFK_FarmStats.IsActive or not AFK_IsInMatch() or AFK_IsBeast() then
+  if AFK_IsBeast() then
+    AFK_FarmStats.Role = "Beast"
+    AFK_FarmStats.SavePlayer = false
+    AFK_FarmStats.Player2Saved = false
+    AFK_FarmStats.Status = "Waiting for hammer..."
+    AFK_FarmStats.CurrentTarget = "Hammer"
+    AFK_UpdateStatsLabel()
+    return
+  end
+
+  if not AFK_FarmStats.IsActive or not AFK_IsInMatch() then
     return
   end
 
@@ -2375,9 +2460,16 @@ local function AFK_GetRandomPlayerForPlayer2Beast()
 end
 
 local function AFK_Player2BeastCapture()
+  AFK_FarmStats.Role = "Beast"
+  AFK_FarmStats.SavePlayer = false
+  AFK_FarmStats.Player2Saved = false
+
   local map = AFK_GetMap()
 
   if not map then
+    AFK_FarmStats.Status = "Waiting for map..."
+    AFK_FarmStats.CurrentTarget = "Map"
+    AFK_UpdateStatsLabel()
     return
   end
 
@@ -2429,8 +2521,8 @@ local function AFK_Player2BeastCapture()
     return
   end
 
-  AFK_FarmStats.Status = "Waiting for player..."
-  AFK_FarmStats.CurrentTarget = "Waiting nearby"
+  AFK_FarmStats.Status = "Waiting for Player1..."
+  AFK_FarmStats.CurrentTarget = "Waiting within 25 studs"
   AFK_UpdateStatsLabel()
 
   local triggerPlayer
@@ -2818,13 +2910,16 @@ end
           continue
         end
 
+        local roleState = AFK_GetRoleState()
+
         if AFK_Settings.Priority == "Player1" then
-          if AFK_IsBeast() then
+          if roleState == "Beast" then
             AFK_FarmStats.Role = "Beast"
+            AFK_FarmStats.SavePlayer = false
             AFK_FarmStats.Status = "Hunting survivors..."
             AFK_UpdateStatsLabel()
             AFK_HuntSurvivors()
-          else
+          elseif roleState == "Survivor" then
             AFK_FarmStats.Role = "Survivor"
             if AFK_Settings.SavePlayer and AFK_SavePlayerDoneMap ~= currentMap then
               AFK_FarmStats.Status = "Save Player active"
@@ -2837,10 +2932,18 @@ end
               AFK_FarmStats.SavePlayer = AFK_Settings.SavePlayer
               AFK_HackComputers(false)
             end
+          else
+            AFK_FarmStats.Role = "Unknown"
+            AFK_FarmStats.Status = "Detecting player role..."
+            AFK_FarmStats.CurrentTarget = "Waiting for role data"
+            AFK_UpdateStatsLabel()
           end
         elseif AFK_Settings.Priority == "Player2" then
-          if AFK_IsBeast() then
+          if roleState == "Beast" then
             AFK_FarmStats.Role = "Beast"
+            AFK_FarmStats.SavePlayer = false
+            AFK_FarmStats.Player2Saved = false
+
             if AFK_Player2BeastDoneMap == currentMap then
               AFK_FarmStats.Status = "One capture complete"
               AFK_FarmStats.CurrentTarget = "Waiting..."
@@ -2849,9 +2952,14 @@ end
             else
               AFK_Player2BeastCapture()
             end
-          else
+          elseif roleState == "Survivor" then
             AFK_FarmStats.Role = "Survivor"
             AFK_EscapeAsPlayer2()
+          else
+            AFK_FarmStats.Role = "Unknown"
+            AFK_FarmStats.Status = "Detecting player role..."
+            AFK_FarmStats.CurrentTarget = "Waiting for role data"
+            AFK_UpdateStatsLabel()
           end
         end
 
