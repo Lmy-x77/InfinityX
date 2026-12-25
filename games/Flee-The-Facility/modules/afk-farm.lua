@@ -1270,6 +1270,8 @@ local function AFK_HackComputers(forPlayer2)
 
   AFK_FarmStats.ComputersHacked = 0
   while AFK_FarmStats.IsActive do
+    if AFK_IsBeast() then return end
+
     if AFK_Settings.Priority == "Player1" and AFK_Settings.SavePlayer then
       if not AFK_SaveOnePlayer() then
         if not AFK_FarmStats.IsActive then return end
