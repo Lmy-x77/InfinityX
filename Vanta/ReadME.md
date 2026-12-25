@@ -1,7 +1,3 @@
-[HE]
-readme below.
-
-```markdown
 <div align="center">
 
 # Vanta
@@ -492,7 +488,7 @@ Lower values reduce frame spikes but increase total sweep time.
 
 #### Watchdog
 
-Some experiences repeatedly reset lighting, quality, or effect properties. The watchdog reapplies Vanta’s global settings and tracked effect states.
+Some experiences repeatedly reset lighting, quality, or effect properties. The watchdog reapplies Vanta's global settings and tracked effect states.
 
 ```lua
 Vanta.CreateSettings({
@@ -901,38 +897,38 @@ Vanta is organized into six internal layers.
 
 ```text
 CreateSettings
-    │
-    ├── Configuration Merge
-    │       └── defaults + user config
-    │
-    ├── Environment Setup
-    │       ├── service isolation
-    │       ├── identity elevation
-    │       └── FPS cap
-    │
-    ├── Global Application
-    │       ├── Lighting
-    │       ├── Terrain
-    │       ├── Rendering settings
-    │       └── User settings
-    │
-    ├── Instance Sweep
-    │       ├── Workspace descendants
-    │       ├── Lighting descendants
-    │       └── budgeted queue drain
-    │
-    ├── Session Hooks
-    │       ├── Idled
-    │       ├── DescendantAdded
-    │       ├── optional namecall hook
-    │       └── optional OS input
-    │
-    └── Runtime Loop
-            ├── frame-time tracking
-            ├── adaptive quality
-            ├── watchdog
-            ├── pulses
-            └── keep-awake
+    |
+    +-- Configuration Merge
+    |       +-- defaults + user config
+    |
+    +-- Environment Setup
+    |       +-- service isolation
+    |       +-- identity elevation
+    |       +-- FPS cap
+    |
+    +-- Global Application
+    |       +-- Lighting
+    |       +-- Terrain
+    |       +-- Rendering settings
+    |       +-- User settings
+    |
+    +-- Instance Sweep
+    |       +-- Workspace descendants
+    |       +-- Lighting descendants
+    |       +-- budgeted queue drain
+    |
+    +-- Session Hooks
+    |       +-- Idled
+    |       +-- DescendantAdded
+    |       +-- optional namecall hook
+    |       +-- optional OS input
+    |
+    +-- Runtime Loop
+            +-- frame-time tracking
+            +-- adaptive quality
+            +-- watchdog
+            +-- pulses
+            +-- keep-awake
 ```
 
 ### Design Principles
@@ -1226,7 +1222,7 @@ Use system settings such as:
 
 Use:
 
-- Settings → Display & Brightness → Auto-Lock → Never.
+- Settings -> Display & Brightness -> Auto-Lock -> Never.
 
 Mobile operating systems do not expose a universal Luau API for preventing sleep.
 
@@ -1455,7 +1451,6 @@ You may use, modify, and distribute this library under the terms of the MIT lice
 
 Vanta is provided for authorized testing, private experiences, accessibility research, and performance experimentation.
 
-You are responsible for how you use it. Do not use it to violate platform rules, experience rules, moderation systems, or other users’ expectations. Unauthorized executor use may result in account enforcement.
+You are responsible for how you use it. Do not use it to violate platform rules, experience rules, moderation systems, or other users' expectations. Unauthorized executor use may result in account enforcement.
 
 The library is provided as-is, without warranty or guarantee of compatibility, safety, or uninterrupted operation.
-```
