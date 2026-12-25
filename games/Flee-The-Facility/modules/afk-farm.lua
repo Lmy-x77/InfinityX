@@ -188,6 +188,12 @@ local function AFK_FireAction()
   )
 end
 
+-- Forward declarations required by AFK_CheckComputerAction.
+-- Luau locals are only visible from their declaration onward; without these,
+-- the earlier function resolves both names as globals and errors before Input.
+local AFK_UpdateStatsLabel
+local AFK_GetTriggerSlot
+
 local function AFK_CheckComputerAction(trigger)
   if not trigger then
     return false, nil
@@ -285,7 +291,7 @@ local function AFK_CheckComputerAction(trigger)
   return progress ~= nil and progress.Value > 0, progress
 end
 
-local function AFK_UpdateStatsLabel()
+AFK_UpdateStatsLabel = function()
   local text =
     "<font color='#B388FF'>◆</font> <b>AFK Farm</b>\n" ..
     "<font color='#B388FF'>├</font> <b>Status:</b> <font color='#8FAF9A'>" ..
@@ -440,7 +446,7 @@ local function AFK_GetActionProgress(player)
   return stats and stats:FindFirstChild("ActionProgress")
 end
 
-local function AFK_GetTriggerSlot(trigger)
+AFK_GetTriggerSlot = function(trigger)
   if not trigger then
     return 1
   end
