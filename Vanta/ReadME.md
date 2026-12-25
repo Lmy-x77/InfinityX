@@ -178,13 +178,7 @@ If neither exists, Vanta falls back to session-only behavior. Operating-system s
 Host the library as a raw Lua file and load it with `game:HttpGet`.
 
 ```lua
-local Vanta = loadstring(game:HttpGet("https://your-host.dev/Vanta.lua"))()
-```
-
-Use a versioned URL for production deployments:
-
-```lua
-local Vanta = loadstring(game:HttpGet("https://your-host.dev/vanta/1.0.0/Vanta.lua"))()
+local Vanta = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/InfinityX/refs/heads/library/Vanta/source.lua"))()
 ```
 
 ### Local Load
@@ -192,7 +186,7 @@ local Vanta = loadstring(game:HttpGet("https://your-host.dev/vanta/1.0.0/Vanta.l
 If your environment supports reading local files:
 
 ```lua
-local Vanta = loadstring(readfile("Vanta.lua"))()
+local Vanta = loadstring(readfile("https://raw.githubusercontent.com/Lmy-x77/InfinityX/refs/heads/library/Vanta/source.lua"))()
 ```
 
 ### Direct Load
@@ -219,7 +213,7 @@ local Vanta = loadstring([[
 ## Quick Start
 
 ```lua
-local Vanta = loadstring(game:HttpGet("https://your-host.dev/Vanta.lua"))()
+local Vanta = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/InfinityX/refs/heads/library/Vanta/source.lua"))()
 
 Vanta.CreateSettings({
     QualityLevel = 1,
