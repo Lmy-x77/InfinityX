@@ -11741,20 +11741,29 @@ function Library:CreateWindow(WindowInfo)
 
         if Library.Toggled and not Library.IsMobile then
             local OldMouseIconEnabled = UserInputService.MouseIconEnabled
+            local OldMouseBehavior = UserInputService.MouseBehavior
+
             pcall(function()
                 RunService:UnbindFromRenderStep("ShowCursor")
             end)
+
+            --// Prioridade "Last": roda depois da câmera do jogo
             RunService:BindToRenderStep("ShowCursor", Enum.RenderPriority.Last.Value, function()
-                UserInputService.MouseIconEnabled = not Library.ShowCustomCursor
-
-                Cursor.Position = UDim2.fromOffset(Mouse.X, Mouse.Y)
-                Cursor.Visible = Library.ShowCustomCursor
-
                 if not (Library.Toggled and ScreenGui and ScreenGui.Parent) then
                     UserInputService.MouseIconEnabled = OldMouseIconEnabled
+                    UserInputService.MouseBehavior = OldMouseBehavior
                     Cursor.Visible = false
                     RunService:UnbindFromRenderStep("ShowCursor")
+                    return
                 end
+
+                if WindowInfo.UnlockMouseWhileOpen then
+                    UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+                end
+
+                UserInputService.MouseIconEnabled = not Library.ShowCustomCursor
+                Cursor.Position = UDim2.fromOffset(Mouse.X, Mouse.Y)
+                Cursor.Visible = Library.ShowCustomCursor
             end)
         elseif not Library.Toggled then
             TooltipLabel.Visible = false
