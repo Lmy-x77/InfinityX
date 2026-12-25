@@ -11741,6 +11741,7 @@ function Library:CreateWindow(WindowInfo)
 
         if Library.Toggled and not Library.IsMobile then
             local OldMouseIconEnabled = UserInputService.MouseIconEnabled
+            local OverrodeLock = false
             pcall(function()
                 RunService:UnbindFromRenderStep("ShowCursor")
             end)
@@ -11748,12 +11749,27 @@ function Library:CreateWindow(WindowInfo)
                 if not (Library.Toggled and ScreenGui and ScreenGui.Parent) then
                     UserInputService.MouseIconEnabled = OldMouseIconEnabled
                     Cursor.Visible = false
+
+                    --// Só devolve o travamento se ainda estiver em primeira pessoa
+                    if OverrodeLock then
+                        OverrodeLock = false
+                        local Camera = workspace.CurrentCamera
+                        if Camera and (Camera.CFrame.Position - Camera.Focus.Position).Magnitude < 1.5 then
+                            UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+                        end
+                    end
+
                     RunService:UnbindFromRenderStep("ShowCursor")
                     return
                 end
 
-                --// Libera o mouse mesmo em primeira pessoa (a câmera do jogo trava no centro)
-                if WindowInfo.UnlockMouseWhileOpen then
+                --// Só destrava o LockCenter (1ª pessoa / shift lock).
+                --// Não mexe no LockCurrentPosition, então botão direito + arrastar gira a câmera.
+                if WindowInfo.UnlockMouseWhileOpen
+                    and UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter
+                    and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+                then
+                    OverrodeLock = true
                     UserInputService.MouseBehavior = Enum.MouseBehavior.Default
                 end
 
@@ -11871,23 +11887,19 @@ function Library:CreateWindow(WindowInfo)
     end
 
     do
-        local IconSize = 28
-        local ButtonSize = Library.IsMobile and 52 or 48
+        local IconSize = 18
+        local ButtonWidth = Library.IsMobile and 136 or 128
+        local ButtonHeight = Library.IsMobile and 38 or 34
         local TopMargin = 6
 
         local Button = New("ImageButton", {
             AnchorPoint = Vector2.new(0.5, 0),
             BackgroundColor3 = "MainColor",
-            Size = UDim2.fromOffset(ButtonSize, ButtonSize),
+            Size = UDim2.fromOffset(ButtonWidth, ButtonHeight),
             ZIndex = 10,
             Parent = ScreenGui,
         })
-        New("UICorner", { CornerRadius = UDim.new(0, 15), Parent = Button })
-        New("UIGradient", {
-            Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(150, 150, 165)),
-            Rotation = 90,
-            Parent = Button,
-        })
+        New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = Button })
         local Stroke = New("UIStroke", {
             Color = "OutlineColor",
             Thickness = 1.5,
@@ -11899,10 +11911,10 @@ function Library:CreateWindow(WindowInfo)
             AnchorPoint = Vector2.new(0.5, 0.5),
             BackgroundTransparency = 1,
             Position = UDim2.fromScale(0.5, 0.5),
-            Size = UDim2.new(1, 4, 1, 4),
+            Size = UDim2.new(1, 6, 1, 6),
             Parent = Button,
         })
-        New("UICorner", { CornerRadius = UDim.new(0, 17), Parent = Glow })
+        New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = Glow })
         local GlowStroke = New("UIStroke", {
             Color = "AccentColor",
             Thickness = 3,
@@ -11911,19 +11923,32 @@ function Library:CreateWindow(WindowInfo)
         })
 
         local Icon = New("ImageLabel", {
-            AnchorPoint = Vector2.new(0.5, 0.5),
+            AnchorPoint = Vector2.new(0, 0.5),
             Image = "rbxassetid://92308401887821",
-            Position = UDim2.new(0.5, 0, 0.5, -3),
+            Position = UDim2.new(0, 13, 0.5, 0),
             Size = UDim2.fromOffset(IconSize, IconSize),
             Parent = Button,
         })
 
-        --// Indicador de aberto/fechado
+        local Label = New("TextLabel", {
+            BackgroundTransparency = 1,
+            FontFace = Font.fromEnum(Enum.Font.GothamBold),
+            Position = UDim2.fromOffset(38, 0),
+            Size = UDim2.new(1, -62, 1, 0),
+            Text = "InfinityX",
+            TextSize = 13,
+            TextTransparency = 1,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Parent = Button,
+        })
+
+        --// Ponto de status (aberto/fechado)
         local Indicator = New("Frame", {
-            AnchorPoint = Vector2.new(0.5, 1),
+            AnchorPoint = Vector2.new(0.5, 0.5),
             BackgroundColor3 = "AccentColor",
-            Position = UDim2.new(0.5, 0, 1, -5),
-            Size = UDim2.fromOffset(6, 3),
+            Position = UDim2.new(1, -16, 0.5, 0),
+            Size = UDim2.fromOffset(6, 6),
             Parent = Button,
         })
         New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = Indicator })
@@ -11947,8 +11972,8 @@ function Library:CreateWindow(WindowInfo)
                 Color = Open and Library.Scheme.AccentColor or Library.Scheme.OutlineColor,
             }):Play()
             TweenService:Create(Indicator, Info, {
-                Size = UDim2.fromOffset(Open and 18 or 6, 3),
-                BackgroundTransparency = Open and 0 or 0.5,
+                Size = UDim2.fromOffset(Open and 9 or 6, Open and 9 or 6),
+                BackgroundTransparency = Open and 0 or 0.6,
             }):Play()
 
             if Button.Visible and Button.BackgroundTransparency < 1 then
@@ -11962,6 +11987,7 @@ function Library:CreateWindow(WindowInfo)
         Button.BackgroundTransparency = 1
         Stroke.Transparency = 1
         Icon.ImageTransparency = 1
+        Label.TextTransparency = 1
         Indicator.Visible = false
 
         local Shown = false
@@ -11977,6 +12003,7 @@ function Library:CreateWindow(WindowInfo)
             TweenService:Create(Scale, Pop, { Scale = 1 }):Play()
             TweenService:Create(Stroke, Smooth, { Transparency = 0 }):Play()
             TweenService:Create(Icon, Smooth, { ImageTransparency = 0 }):Play()
+            TweenService:Create(Label, Smooth, { TextTransparency = 0.1 }):Play()
             TweenService:Create(GlowStroke, Smooth, { Transparency = Library.Toggled and 0.8 or 1 }):Play()
         end
         Library._ShowToggleButton = ShowToggleButton
