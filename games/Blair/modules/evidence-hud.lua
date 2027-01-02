@@ -1135,7 +1135,7 @@ local function runLoader()
     Size = UDim2.fromOffset(34, 34),
   }, card)
   corner(logo, 10)
-  makeLogo(logo, 24, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
+  makeLogo(logo, 30, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
 
   Tween:Create(ring, TweenInfo.new(1.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, -1), {
     Size = UDim2.fromOffset(64, 64),
@@ -1386,14 +1386,14 @@ local function buildUI()
     }, screen)
     corner(mobileToggle, 9)
     stroke(mobileToggle, COL.line, 1, 0.15)
-    makeLogo(mobileToggle, 22, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5)).ZIndex = 31
+    makeLogo(mobileToggle, 26, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5)).ZIndex = 31
     conns[#conns + 1] = mobileToggle.Activated:Connect(function()
       setOpen(not windowOpen)
     end)
   end
 
   -- header: logo + title with extra spacing from the icon
-  makeLogo(root, 16, UDim2.fromOffset(12, 14))
+  makeLogo(root, 24, UDim2.fromOffset(12, 12))
 
   UI.candidateHint = new("TextLabel", {
     BackgroundTransparency = 1,
@@ -1403,8 +1403,8 @@ local function buildUI()
     TextSize = 10,
     TextXAlignment = Enum.TextXAlignment.Left,
     TextTruncate = Enum.TextTruncate.AtEnd,
-    Position = UDim2.fromOffset(40, 10),
-    Size = UDim2.new(1, -116, 0, 12),
+    Position = UDim2.fromOffset(44, 10),
+    Size = UDim2.new(1, -120, 0, 12),
   }, root)
   UI.candidateLabel = new("TextLabel", {
     BackgroundTransparency = 1,
@@ -1414,8 +1414,8 @@ local function buildUI()
     TextSize = 12,
     TextXAlignment = Enum.TextXAlignment.Left,
     TextTruncate = Enum.TextTruncate.AtEnd,
-    Position = UDim2.fromOffset(40, 23),
-    Size = UDim2.new(1, -116, 0, 16),
+    Position = UDim2.fromOffset(44, 23),
+    Size = UDim2.new(1, -120, 0, 16),
   }, root)
   UI.statusLabel = new("TextLabel", {
     BackgroundTransparency = 1,
