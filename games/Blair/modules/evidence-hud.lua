@@ -1302,6 +1302,7 @@ local function buildUI()
   UI.root = root
 
   local mobileToggle
+  local mobileToggleScale
 
   local function clampHudPosition(x, y)
     local displayedW = fullW * baseScale
@@ -1327,6 +1328,24 @@ local function buildUI()
     baseScale = math.clamp(math.min(1, fitX, fitY), 0.55, 1)
     root.Size = UDim2.fromOffset(fullW, fullH)
     rootScale.Scale = baseScale
+
+    if mobileToggle and mobileToggleScale then
+      local orbScale = math.clamp(math.min(viewport.X / 390, viewport.Y / 700),0.82,1)
+
+      mobileToggleScale.Scale = orbScale
+
+      local orbSize = 52 * orbScale
+      local maxX = math.max(orbSize / 2 + 8, viewport.X - orbSize / 2 - 8)
+      local maxY = math.max(orbSize / 2 + 8, viewport.Y - orbSize / 2 - 8)
+
+      local currentX = mobileToggle.Position.X.Offset
+      local currentY = mobileToggle.Position.Y.Offset
+
+      mobileToggle.Position = UDim2.fromOffset(
+        math.clamp(currentX, orbSize / 2 + 8, maxX),
+        math.clamp(currentY, orbSize / 2 + 8, maxY)
+      )
+    end
     local x, y
     if hasUserPosition then
       x, y = clampHudPosition(oldX, oldY)
@@ -1377,18 +1396,114 @@ local function buildUI()
       Name = "EvidenceHubToggle",
       BackgroundColor3 = COL.card,
       BorderSizePixel = 0,
-      AnchorPoint = Vector2.new(1, 1),
-      Position = UDim2.new(1, -14, 1, -58),
-      Size = UDim2.fromOffset(38, 38),
+      AnchorPoint = Vector2.new(0.5, 0.5),
+      Position = UDim2.fromOffset(
+        viewport.X - 38,
+        viewport.Y - 90
+      ),
+      Size = UDim2.fromOffset(52, 52),
       Text = "",
       AutoButtonColor = false,
+      Active = true,
       ZIndex = 30,
     }, screen)
-    corner(mobileToggle, 9)
-    stroke(mobileToggle, COL.line, 1, 0.15)
-    makeLogo(mobileToggle, 26, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5)).ZIndex = 31
-    conns[#conns + 1] = mobileToggle.Activated:Connect(function()
-      setOpen(not windowOpen)
+
+    corner(mobileToggle, 100)
+    stroke(mobileToggle, COL.line, 1.2, 0.08)
+
+    mobileToggleScale = new("UIScale", {
+      Scale = math.clamp(
+        math.min(viewport.X / 390, viewport.Y / 700), 0.82, 1
+      ),
+    }, mobileToggle)
+
+    makeLogo(
+      mobileToggle,
+      30,
+      UDim2.fromScale(0.5, 0.5),
+      Vector2.new(0.5, 0.5)
+    ).ZIndex = 31
+
+    local draggingOrb = false
+    local movedOrb = false
+    local activeOrbInput
+    local orbStartPosition
+    local orbStartPointer
+    local orbDragThreshold = 8
+
+    local function clampOrbPosition(x, y)
+      local scale = mobileToggleScale.Scale
+      local halfSize = (52 * scale) / 2
+
+      local minX = halfSize + 8
+      local minY = halfSize + 8
+      local maxX = math.max(minX, viewport.X - halfSize - 8)
+      local maxY = math.max(minY, viewport.Y - halfSize - 8)
+
+      return math.clamp(x, minX, maxX), math.clamp(y, minY, maxY)
+    end
+
+    local function finishOrbDrag()
+      if not draggingOrb then return end
+
+      draggingOrb = false
+      activeOrbInput = nil
+
+      if not movedOrb then
+        setOpen(not windowOpen)
+      end
+
+      orbStartPosition = nil
+      orbStartPointer = nil
+    end
+
+    conns[#conns + 1] = mobileToggle.InputBegan:Connect(function(input)
+      local inputType = input.UserInputType
+      if inputType ~= Enum.UserInputType.Touch and inputType ~= Enum.UserInputType.MouseButton1 then
+        return
+      end
+
+      draggingOrb = true
+      movedOrb = false
+      activeOrbInput = input
+
+      orbStartPosition = Vector2.new(
+        mobileToggle.Position.X.Offset,
+        mobileToggle.Position.Y.Offset
+      )
+      orbStartPointer = Vector2.new(
+        input.Position.X,
+        input.Position.Y
+      )
+    end)
+
+    conns[#conns + 1] = UIS.InputChanged:Connect(function(input)
+      if not draggingOrb or not activeOrbInput then return end
+      local isTouchMove = activeOrbInput.UserInputType == Enum.UserInputType.Touch and input == activeOrbInput
+      local isMouseMove = activeOrbInput.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement
+
+      if not isTouchMove and not isMouseMove then return end
+      local pointer = Vector2.new( input.Position.X, input.Position.Y )
+
+      local delta = pointer - orbStartPointer
+      if delta.Magnitude > orbDragThreshold then movedOrb = true end
+
+      if movedOrb then
+        local x, y = clampOrbPosition(
+          orbStartPosition.X + delta.X,
+          orbStartPosition.Y + delta.Y
+        )
+        mobileToggle.Position = UDim2.fromOffset(x, y)
+      end
+    end)
+
+    conns[#conns + 1] = UIS.InputEnded:Connect(function(input)
+      if not draggingOrb or not activeOrbInput then return end
+      local isTouchEnd = activeOrbInput.UserInputType == Enum.UserInputType.Touch and input == activeOrbInput
+      local isMouseEnd = activeOrbInput.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1
+      if isTouchEnd or isMouseEnd then
+        finishOrbDrag()
+      end
     end)
   end
 
