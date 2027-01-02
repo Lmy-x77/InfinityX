@@ -1,5 +1,11 @@
----@diagnostic disable: undefined-global
--- detect service
+game.Players.LocalPlayer:Kick("The script is currently offline; a rewritten version is being developed. Please wait.")
+task.wait(9e9)
+
+
+
+
+
+
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 IsOnMobile = table.find({Enum.Platform.Android, Enum.Platform.IOS}, UserInputService:GetPlatform())
