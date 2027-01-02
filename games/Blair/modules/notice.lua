@@ -114,7 +114,6 @@ local function build()
   stroke(root, COL.line, 1, 0)
   rootScale = new("UIScale", { Scale = 0.94 }, root)
 
-  --// Linha de destaque no topo
   local topLine = new("Frame", { BackgroundColor3 = accent, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 2), ZIndex = 5 }, root)
   new("UIGradient", {
     Transparency = NumberSequence.new({
@@ -124,7 +123,6 @@ local function build()
     }),
   }, topLine)
 
-  --// Header: logo em chip + título + pílula
   local header = reg(new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 0), Size = UDim2.new(1, 0, 0, 56) }, root))
 
   local chip = new("Frame", {
@@ -165,7 +163,6 @@ local function build()
 
   new("Frame", { BackgroundColor3 = COL.line, BackgroundTransparency = 0.5, BorderSizePixel = 0, Position = UDim2.fromOffset(16, 56), Size = UDim2.new(1, -32, 0, 1) }, root)
 
-  --// Descrição
   reg(new("TextLabel", {
     BackgroundTransparency = 1,
     Text = "This script reads live match state. Run it after you join an investigation, not while you are in the lobby.",
@@ -174,7 +171,6 @@ local function build()
     Position = UDim2.fromOffset(16, 66), Size = UDim2.new(1, -32, 0, 46),
   }, root))
 
-  --// Passos numerados em cards
   local steps = {
     "Join an investigation and wait for the map to finish loading.",
     "Evidence sources (zones, prints, ghost) only exist inside a match.",
@@ -205,7 +201,6 @@ local function build()
     }, card)
   end
 
-  --// Rodapé
   new("Frame", { BackgroundColor3 = COL.line, BackgroundTransparency = 0.5, BorderSizePixel = 0, Position = UDim2.fromOffset(16, 264), Size = UDim2.new(1, -32, 0, 1) }, root)
   reg(new("TextLabel", {
     BackgroundTransparency = 1, Text = "No re-execution needed mid-match.", TextColor3 = COL.muted, TextSize = 10,
@@ -213,7 +208,6 @@ local function build()
     Position = UDim2.fromOffset(16, 274), Size = UDim2.new(1, -140, 0, 28),
   }, root))
 
-  --// Botão Close
   local closeBtn = new("TextButton", {
     BackgroundColor3 = accent, BorderSizePixel = 0, AutoButtonColor = false,
     Text = "Close", TextColor3 = COL.dark, Font = Enum.Font.GothamBold, TextSize = 12,
